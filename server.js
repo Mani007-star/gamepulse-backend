@@ -193,6 +193,62 @@ app.get('/api/steam/batch', async (req, res) => {
 });
 
 // =====================================================================
+// 1b. REAL-TIME STEAM STORE CATALOG SEARCH (Finds AppIDs + Regional Prices)
+//     GET /api/steam/search?q=San+Andreas&country=IN
+// =====================================================================
+app.get('/api/steam/search', async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
+    if (q.length < 2) {
+      return res.json({ country, count: 0, results: [] });
+    }
+
+    const cacheKey = `steam_search:${country}:${q.toLowerCase()}`;
+    const cached = getCached(cacheKey);
+    if (cached) return res.json(cached);
+
+    const url = `https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(
+      q
+    )}&l=english&cc=${country}`;
+    const steamRes = await fetch(url);
+    if (!steamRes.ok) throw new Error(`Steam Search API ${steamRes.status}`);
+
+    const steamJson = await steamRes.json();
+    const items = Array.isArray(steamJson?.items) ? steamJson.items : [];
+
+    const results = items.slice(0, 15).map((item) => {
+      const appId = String(item.id);
+      const po = item.price || null;
+      const hasPrice = po && typeof po.final === 'number';
+      const price = hasPrice ? +(po.final / 100).toFixed(2) : 0;
+      const regular = hasPrice && typeof po.initial === 'number' ? +(po.initial / 100).toFixed(2) : price;
+      const cut = hasPrice ? po.discount_percent || 0 : 0;
+
+      return {
+        appId,
+        title: item.name || `Steam App ${appId}`,
+        image: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`,
+        thumb: item.tiny_image || '',
+        hasPrice,
+        price,
+        regular,
+        cut,
+        currency: po?.currency || (country === 'IN' ? 'INR' : 'USD'),
+        platforms: item.platforms || { windows: true },
+        liveDirect: true,
+      };
+    });
+
+    const payload = { country, count: results.length, results };
+    setCached(cacheKey, payload, 10 * 60 * 1000);
+    res.json(payload);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// =====================================================================
 // 2. REAL-TIME SINGLE STEAM GAME + LIVE PLAYERS + ITAD HISTORICAL LOW
 //    GET /api/game/:appId?country=IN
 // =====================================================================
