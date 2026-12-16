@@ -1,6 +1,6 @@
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
- * Build: v2026.12.16-steam-r11
+ * Build: v2026.12.16-tabs-r12
  * ----------------------------------------------------------------
  * Features:
  *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Concept ID & Regional Product IDs)
@@ -65,7 +65,7 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
-const BUILD_VERSION = 'v2026.12.16-steam-r11';
+const BUILD_VERSION = 'v2026.12.16-tabs-r12';
 
 // =====================================================================
 // In-Memory TTL Cache (v8 — purged on restart & validated on read/write)
@@ -1475,6 +1475,7 @@ function steamStatus(){
 function invalidateSteam(id){
   for(const country of Object.keys(PS_LOCALE_MAP)){
     steamState.prices.delete(country+':'+id);
+    apiCache.delete('steam-visibility:'+country+':'+id);
     apiCache.delete('steam_single_v8:'+country+':'+id);
     if(VERIFIED_BY_STEAM_ID.has(id))apiCache.delete('source:'+country+':steam');
   }
@@ -1567,27 +1568,87 @@ function steamList(view){
   const rows=view==='popular'?(s.popular.length?s.popular:steamSeeds.slice(0,100)):Array.from(pool.values());
   return rows;
 }
+// The price_overview response is empty for both free and region-locked games.
+// Check Store visibility separately, in batches. Never infer a zero from missing data.
+async function steamVisibility(ids,country) {
+  const hits=new Map(),pending=[];
+  for(const id of new Set(ids.map(String).filter(validId))){
+    const hit=getCached('steam-visibility:'+country+':'+id);
+    if(hit)hits.set(id,hit);
+    else pending.push(id);
+  }
+  if(steamState.browsePause>Date.now())return hits;
+  const groups=[];
+  for(let i=0;i<pending.length;i+=40)groups.push(pending.slice(i,i+40));
+  await Promise.all(groups.map(async group=>{
+    const key='steam-visibility:'+country+':';
+    const result=await shared(key+'group:'+group.join(','),async()=>{
+      const input={ids:group.map(id=>({appid:Number(id)})),context:{country_code:country,language:'english'},data_request:{}};
+      const url='https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json='+encodeURIComponent(JSON.stringify(input));
+      const r=await globalThis.fetch(url,{signal:AbortSignal.timeout(2000)});
+      if(r.status===429)steamState.browsePause=Date.now()+300000;
+      if(!r.ok)return [];
+      const items=(await r.json())?.response?.store_items;
+      if(!Array.isArray(items))return [];
+      const out=[];
+      for(const item of items){
+        const id=String(item?.id);
+        if(!group.includes(id)||item.item_type!==0)continue;
+        let state;
+        if(item.success===15&&item.visible===false)state='unavailable';
+        else if(item.success===1&&item.visible===true&&String(item.appid)===id&&item.type===0){
+          state=item.is_free===true&&!item.is_free_temporarily?'free':'listed';
+        }else continue;
+        const entry={state,time:new Date().toISOString()};
+        setCached(key+id,entry,state==='free'?1800000:600000);
+        out.push([id,entry]);
+      }
+      return out;
+    }).catch(()=>[]);
+    for(const [id,entry] of result)hits.set(id,entry);
+  }));
+  return hits;
+}
+async function regionalSteamBatch(ids,country){
+  const currency=PS_LOCALE_MAP[country].currency;
+  const [prices,visibility]=await Promise.all([
+    fetch('https://store.steampowered.com/api/appdetails?appids='+ids.join(',')+'&cc='+country+'&filters=price_overview')
+      .then(r=>{if(r.status===429)steamState.paused=Date.now()+300000;return r.ok?r.json():{};}).catch(()=>({})),
+    steamVisibility(ids,country)
+  ]);
+  const records={};
+  for(const id of ids){
+    const row=prices?.[id],p=row?.success&&row?.data?.price_overview;
+    const meta=visibility.get(id);
+    if(meta?.state==='unavailable'){records[id]={success:false,unavailable:true};continue;}
+    const paid=p&&p.currency===currency&&Number.isSafeInteger(p.final)&&p.final>=0&&Number.isSafeInteger(p.initial)&&p.initial>0&&p.initial>=p.final;
+    if(paid)records[id]={success:true,data:{price_overview:p}};
+    else if(!p&&meta?.state==='free'){
+      records[id]={success:true,free:true,checked:meta.time,data:{price_overview:{initial:0,final:0,currency,discount_percent:0}}};
+    }
+  }
+  return records;
+}
+
 async function steamPrices(rows,country){
   const state=steamState, cache=state.prices, now=Date.now(), currency=PS_LOCALE_MAP[country].currency;
   const pending=rows.map(g=>g.id).filter(id=>!(cache.get(country+':'+id)?.until>now));
   if(pending.length && now>=state.paused){
     await shared('steam-grid:'+country+':'+pending.join(','),async()=>{
-      const r=await fetch('https://store.steampowered.com/api/appdetails?appids='+pending.join(',')+'&cc='+country+'&filters=price_overview');
-      if(r.status===429)state.paused=Date.now()+300000;
-      if(!r.ok)return;
-      const data=await r.json();
+      const data=await regionalSteamBatch(pending,country);
       for(const id of pending){
-        const p=data[id]?.success && data[id]?.data?.price_overview;
-        const ok=p && p.currency===currency && Number.isSafeInteger(p.final)&&p.final>=0 && Number.isSafeInteger(p.initial)&&p.initial>0&&p.initial>=p.final;
-        const value=ok?{amount:p.final/100,regular:p.initial/100,currency,cut:Math.round((1-p.final/p.initial)*100),time:new Date(now).toISOString()}:null;
+        const rec=data[id],p=rec?.data?.price_overview;
+        const ok=!!p;
+        const value=ok?{amount:p.final/100,regular:p.initial/100,currency,cut:p.initial?Math.round((1-p.final/p.initial)*100):0,time:rec.checked||new Date(now).toISOString(),type:rec.free?'free_to_play':p.final===0?'giveaway':'paid'}:null;
         if(cache.size>=12000)cache.delete(cache.keys().next().value);
-        cache.set(country+':'+id,{until:now+(ok?600000:180000),value});
+        cache.set(country+':'+id,{until:now+(ok?600000:120000),value,unavailable:!!rec?.unavailable});
       }
     }).catch(()=>{});
   }
   return rows.map(g=>{
     const rec=cache.get(country+':'+g.id);
-    return {...g,price:rec?.until>Date.now()?rec.value:null};
+    const fresh=rec?.until>Date.now();
+    return {...g,price:fresh?rec.value:null,unavailable:!!(fresh&&rec.unavailable)};
   });
 }
 app.get('/api/steam/discover',async(req,res)=>{
@@ -1643,17 +1704,13 @@ app.get('/api/steam/batch', async (req, res) => {
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
-    const url = `https://store.steampowered.com/api/appdetails?appids=${appids.join(',')}&cc=${encodeURIComponent(country)}&filters=price_overview`;
-    const steamRes = await fetch(url);
-    if (!steamRes.ok) throw new Error(`Steam API ${steamRes.status}`);
-    const json = await steamRes.json();
-
+    const json=await regionalSteamBatch(appids,country);
     const nowIso = new Date().toISOString();
     const prices = {};
     for (const id of appids) {
       const node = json?.[id];
       const po = node?.success ? node?.data?.price_overview : null;
-      if (po && typeof po.final === 'number' && po.final > 0) {
+      if (po && typeof po.final === 'number' && po.final >= 0) {
         const finalPrice = +(po.final / 100).toFixed(2);
         const initialPrice = +(po.initial / 100).toFixed(2);
         const bounds = validatePriceBounds(finalPrice, po.currency, null);
@@ -1661,6 +1718,7 @@ app.get('/api/steam/batch', async (req, res) => {
 
         prices[id] = {
           productId: String(id),
+          priceType: node.free?'free_to_play':po.final===0?'giveaway':po.discount_percent?'discounted':'standard',
           price: finalPrice,
           regular: initialPrice || finalPrice,
           cut: po.discount_percent || 0,
@@ -1740,7 +1798,11 @@ app.get('/api/game/:appId', async (req, res) => {
     setCached(cacheKey, payload, 5 * 60 * 1000);
     return payload;
     });
-    if(!result)return res.status(404).json({error:'Steam game not found'});
+    if(!result){
+      const info=(await steamVisibility([appId],country)).get(appId);
+      if(info?.state==='unavailable')return res.json({appId,title:steamList('all').find(g=>g.id===appId)?.name||'Steam game',verified:false,unavailable:true});
+      return res.status(404).json({error:'Steam game not found'});
+    }
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: 'Price service unavailable' });
@@ -3103,10 +3165,7 @@ app.get('/api/catalog/live-prices', async (req, res) => {
     const epicEntries = VERIFIED_PRODUCT_REGISTRY.filter(e=>!e.stores || e.stores.includes('epic'));
     const nowIso = new Date().toISOString();
     const tasks = {
-      steam:source(country,'steam',async()=>{
-        const r = await fetch(`https://store.steampowered.com/api/appdetails?appids=${steamIds.join(',')}&cc=${country}&filters=price_overview`);
-        return r.ok ? r.json() : null;
-      }),
+      steam:source(country,'steam',()=>regionalSteamBatch(steamIds,country)),
       xbox:catalogXbox(country),
       ps:source(country,'ps',()=>fetchPsDealsBatch(country)),
       epic:source(country,'epic',()=>fetchEpicBatchByTitles(epicEntries,country))
@@ -3128,7 +3187,7 @@ app.get('/api/catalog/live-prices', async (req, res) => {
     for (const entry of VERIFIED_PRODUCT_REGISTRY) {
       const stores = {};
       const sPo = entry.steamAppId && steamJson?.[entry.steamAppId]?.success ? steamJson[entry.steamAppId]?.data?.price_overview : null;
-      if (sPo?.currency === PS_LOCALE_MAP[country].currency && typeof sPo.final === 'number' && sPo.final > 0) {
+      if (sPo?.currency === PS_LOCALE_MAP[country].currency && typeof sPo.final === 'number' && sPo.final >= 0) {
         const sPrice = +(sPo.final / 100).toFixed(2);
         const sReg = +(sPo.initial / 100).toFixed(2) || sPrice;
         if (Number.isFinite(sPrice) && sReg>=sPrice) {
@@ -3138,7 +3197,7 @@ app.get('/api/catalog/live-prices', async (req, res) => {
             price: sPrice,
             regular: sReg,
             cut: sCut,
-            priceType: sCut > 0 ? 'discounted' : 'standard',
+            priceType: steamJson[entry.steamAppId].free?'free_to_play':sPrice===0?'giveaway':sCut > 0 ? 'discounted' : 'standard',
             currency: sPo.currency,
             url: `https://store.steampowered.com/app/${entry.steamAppId}/`,
             verified: true,
