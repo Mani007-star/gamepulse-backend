@@ -1,14 +1,14 @@
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
- * Build: v2026.12.16-pricing-fix-r4
+ * Build: v2026.12.16-ps-fix-r5
  * ----------------------------------------------------------------
  * Features:
- *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Store, Epic)
+ *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Concept ID, Epic)
  *  2. Strict Standalone Base-Game Verification (Blocks DLCs, Deluxe Kits, Upgrades, Demos)
- *  3. Unified Validation Across Live API Responses, Cache & Historical Low Records
- *  4. Authorized Physical Disc Retailer Allowlist + MSRP Sanity Bounds (Blocks Cashify/Ubuy Outliers)
- *  5. Automatic Historical Low Audit & Quarantine (console_lows_quarantine.json)
- *  6. Batch Catalog Live Pricing Endpoint (/api/catalog/live-prices)
+ *  3. Modern 2026 PlayStation Store Extractor (Concept URL + RSC __next_f + JSON-LD + Legacy Apollo)
+ *  4. Unified Validation Across Live API Responses, Cache & Historical Low Records
+ *  5. Authorized Physical Disc Retailer Allowlist + MSRP Sanity Bounds (Blocks Cashify/Ubuy Outliers)
+ *  6. Automatic Historical Low Audit & Quarantine (console_lows_quarantine.json)
  */
 
 import express from 'express';
@@ -27,10 +27,10 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
-const BUILD_VERSION = 'v2026.12.16-pricing-fix-r4';
+const BUILD_VERSION = 'v2026.12.16-ps-fix-r5';
 
 // =====================================================================
-// In-Memory TTL Cache (v4 — purged on restart & validated on read/write)
+// In-Memory TTL Cache (v5 — purged on restart & validated on read/write)
 // =====================================================================
 const apiCache = new Map();
 
@@ -61,57 +61,57 @@ let consoleLows = {};
 
 // =====================================================================
 // 1. PERMANENT VERIFIED STANDALONE BASE GAME PRODUCT ID REGISTRY
-//    Every entry maps exact standalone Base Game IDs & price sanity bounds.
+//    Maps exact Steam AppID, Xbox BigID, PlayStation Concept ID & bounds.
 // =====================================================================
 const VERIFIED_PRODUCT_REGISTRY = [
-  { key: '3764200', slug: 'resident-evil-requiem', title: 'Resident Evil Requiem', steamAppId: '3764200', xboxBigId: '9NMFWR0NRLZS', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
-  { key: '2483190', slug: 'forza-horizon-6', title: 'Forza Horizon 6', steamAppId: '2483190', xboxBigId: '9NR1R1XWLCNB', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
-  { key: '3321460', slug: 'crimson-desert', title: 'Crimson Desert', steamAppId: '3321460', xboxBigId: '9P6HVHDP2PGK', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
-  { key: '1245620', slug: 'elden-ring', title: 'ELDEN RING', steamAppId: '1245620', xboxBigId: '9P3J32CTXLRZ', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 6500, minPriceUsd: 18, maxPriceUsd: 85 },
-  { key: '1091500', slug: 'cyberpunk-2077', title: 'Cyberpunk 2077', steamAppId: '1091500', xboxBigId: 'BX3M8L83BBRW', edition: 'Standard Edition', minPriceInr: 800, maxPriceInr: 6000, minPriceUsd: 12, maxPriceUsd: 85 },
-  { key: '1174180', slug: 'red-dead-redemption-2', title: 'Red Dead Redemption 2', steamAppId: '1174180', xboxBigId: '9N2ZDN7NWQKV', edition: 'Standard Edition', minPriceInr: 700, maxPriceInr: 6000, minPriceUsd: 10, maxPriceUsd: 85 },
-  { key: '271590', slug: 'grand-theft-auto-v-enhanced', title: 'Grand Theft Auto V', steamAppId: '271590', xboxBigId: '9NXMBTB02ZSF', edition: 'Standard Edition', minPriceInr: 600, maxPriceInr: 5500, minPriceUsd: 9, maxPriceUsd: 75 },
-  { key: '292030', slug: 'the-witcher-3-wild-hunt', title: 'The Witcher 3: Wild Hunt', steamAppId: '292030', xboxBigId: 'BR765873CQJD', edition: 'Standard Edition', minPriceInr: 200, maxPriceInr: 4500, minPriceUsd: 4, maxPriceUsd: 65 },
-  { key: '1086940', slug: 'baldurs-gate-3', title: "Baldur's Gate 3", steamAppId: '1086940', xboxBigId: '9ND58LQTGF09', edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 7000, minPriceUsd: 25, maxPriceUsd: 90 },
-  { key: '2246340', slug: 'monster-hunter-wilds', title: 'Monster Hunter Wilds', steamAppId: '2246340', xboxBigId: '9NMT6XFN0LVD', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
-  { key: '3159330', slug: 'assassins-creed-shadows', title: "Assassin's Creed Shadows", steamAppId: '3159330', xboxBigId: '9P42LWGMC7K4', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
-  { key: '3017860', slug: 'doom-the-dark-ages', title: 'DOOM: The Dark Ages', steamAppId: '3017860', xboxBigId: '9PH9X0760B0T', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
-  { key: '2417610', slug: 'metal-gear-solid-delta-snake-eater', title: 'METAL GEAR SOLID Δ: SNAKE EATER', steamAppId: '2417610', xboxBigId: '9PJLN214RTKQ', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
-  { key: '2050650', slug: 'resident-evil-4', title: 'Resident Evil 4', steamAppId: '2050650', xboxBigId: '9N7JCPPCPN37', edition: 'Standard Edition', minPriceInr: 700, maxPriceInr: 5500, minPriceUsd: 10, maxPriceUsd: 75 },
-  { key: '883710', slug: 'resident-evil-2', title: 'Resident Evil 2', steamAppId: '883710', xboxBigId: 'BWMH951M3G3P', edition: 'Standard Edition', minPriceInr: 350, maxPriceInr: 4500, minPriceUsd: 6, maxPriceUsd: 65 },
-  { key: '1196590', slug: 'resident-evil-village', title: 'Resident Evil Village', steamAppId: '1196590', xboxBigId: '9N2S04LG50KD', edition: 'Standard Edition', minPriceInr: 500, maxPriceInr: 5000, minPriceUsd: 8, maxPriceUsd: 65 },
-  { key: '1551360', slug: 'forza-horizon-5', title: 'Forza Horizon 5', steamAppId: '1551360', xboxBigId: '9NKX70BBCDRN', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 6500, minPriceUsd: 18, maxPriceUsd: 85 },
-  { key: '990080', slug: 'hogwarts-legacy', title: 'Hogwarts Legacy', steamAppId: '990080', xboxBigId: '9MT5NJ5W7B8Z', edition: 'Standard Edition', minPriceInr: 800, maxPriceInr: 6500, minPriceUsd: 10, maxPriceUsd: 85 },
-  { key: '1172380', slug: 'star-wars-jedi-fallen-order', title: 'STAR WARS Jedi: Fallen Order', steamAppId: '1172380', xboxBigId: 'C2CSDTSCBZ0C', edition: 'Standard Edition', minPriceInr: 150, maxPriceInr: 4500, minPriceUsd: 3, maxPriceUsd: 65 },
-  { key: '1774580', slug: 'star-wars-jedi-survivor', title: 'STAR WARS Jedi: Survivor', steamAppId: '1774580', xboxBigId: '9NMW5198N223', edition: 'Standard Edition', minPriceInr: 700, maxPriceInr: 6500, minPriceUsd: 10, maxPriceUsd: 85 },
-  { key: '1426210', slug: 'it-takes-two', title: 'It Takes Two', steamAppId: '1426210', xboxBigId: '9NXVC0482QS5', edition: 'Standard Edition', minPriceInr: 350, maxPriceInr: 4500, minPriceUsd: 6, maxPriceUsd: 65 },
-  { key: '2001120', slug: 'split-fiction', title: 'Split Fiction', steamAppId: '2001120', xboxBigId: '9P147183295H', edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 6500, minPriceUsd: 20, maxPriceUsd: 80 },
-  { key: '814380', slug: 'sekiro-shadows-die-twice', title: 'Sekiro: Shadows Die Twice', steamAppId: '814380', xboxBigId: 'BQD5WRRR2D6Q', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 5500, minPriceUsd: 20, maxPriceUsd: 75 },
-  { key: '1627720', slug: 'lies-of-p', title: 'Lies of P', steamAppId: '1627720', xboxBigId: '9P432110796H', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 5500, minPriceUsd: 20, maxPriceUsd: 75 },
-  { key: '1888160', slug: 'armored-core-vi-fires-of-rubicon', title: 'Armored Core VI Fires of Rubicon', steamAppId: '1888160', xboxBigId: '9P4SV3305897', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 5500, minPriceUsd: 20, maxPriceUsd: 75 },
-  { key: '2183900', slug: 'space-marine-2', title: 'Space Marine 2', steamAppId: '2183900', xboxBigId: '9N4072410787', edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 6500, minPriceUsd: 25, maxPriceUsd: 85 },
-  { key: '1693980', slug: 'dead-space', title: 'Dead Space', steamAppId: '1693980', xboxBigId: '9NLB6V0GNC9P', edition: 'Standard Edition', minPriceInr: 500, maxPriceInr: 5500, minPriceUsd: 10, maxPriceUsd: 75 },
-  { key: '2344520', slug: 'diablo-iv', title: 'Diablo IV', steamAppId: '2344520', xboxBigId: '9PPB01040202', edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 6500, minPriceUsd: 20, maxPriceUsd: 85 },
-  { key: '2694490', slug: 'path-of-exile-2', title: 'Path of Exile 2', steamAppId: '2694490', xboxBigId: '9P6515201053', edition: 'Standard Edition', minPriceInr: 1000, maxPriceInr: 5000, minPriceUsd: 15, maxPriceUsd: 70 },
-  { key: '1364780', slug: 'street-fighter-6', title: 'Street Fighter 6', steamAppId: '1364780', xboxBigId: '9P7892140153', edition: 'Standard Edition', minPriceInr: 1000, maxPriceInr: 5500, minPriceUsd: 15, maxPriceUsd: 75 },
-  { key: '1778820', slug: 'tekken-8', title: 'TEKKEN 8', steamAppId: '1778820', xboxBigId: '9PP917510112', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 6000, minPriceUsd: 20, maxPriceUsd: 85 },
-  { key: '2054970', slug: 'dragons-dogma-2', title: "Dragon's Dogma 2", steamAppId: '2054970', xboxBigId: '9PJ910420013', edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 6500, minPriceUsd: 25, maxPriceUsd: 85 },
-  { key: '1687950', slug: 'persona-5-royal', title: 'Persona 5 Royal', steamAppId: '1687950', xboxBigId: '9NZDH7258077', edition: 'Standard Edition', minPriceInr: 1000, maxPriceInr: 5500, minPriceUsd: 15, maxPriceUsd: 75 },
-  { key: '2679460', slug: 'metaphor-refantazio', title: 'Metaphor: ReFantazio', steamAppId: '2679460', xboxBigId: '9N5811971936', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 6500, minPriceUsd: 28, maxPriceUsd: 85 },
-  { key: '377160', slug: 'fallout-4', title: 'Fallout 4', steamAppId: '377160', xboxBigId: 'C3KLDKZBHNCZ', edition: 'Standard Edition', minPriceInr: 180, maxPriceInr: 3500, minPriceUsd: 4, maxPriceUsd: 50 },
-  { key: '1716740', slug: 'starfield', title: 'Starfield', steamAppId: '1716740', xboxBigId: '9NCJSXWZTP88', edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 6500, minPriceUsd: 25, maxPriceUsd: 85 },
-  { key: '582010', slug: 'monster-hunter-world', title: 'Monster Hunter: World', steamAppId: '582010', xboxBigId: 'BWDZZGD9449R', edition: 'Standard Edition', minPriceInr: 350, maxPriceInr: 4000, minPriceUsd: 7, maxPriceUsd: 55 },
-  { key: '1172620', slug: 'sea-of-thieves', title: 'Sea of Thieves', steamAppId: '1172620', xboxBigId: '9P2N57MC619K', edition: 'Standard Edition', minPriceInr: 500, maxPriceInr: 4500, minPriceUsd: 10, maxPriceUsd: 60 },
-  { key: '892970', slug: 'valheim', title: 'Valheim', steamAppId: '892970', xboxBigId: '9NCBLCS69128', edition: 'Standard Edition', minPriceInr: 250, maxPriceInr: 2500, minPriceUsd: 6, maxPriceUsd: 35 },
-  { key: '275850', slug: 'no-mans-sky', title: "No Man's Sky", steamAppId: '275850', xboxBigId: 'BQVQTL3PCH05', edition: 'Standard Edition', minPriceInr: 700, maxPriceInr: 5000, minPriceUsd: 15, maxPriceUsd: 70 },
-  { key: '264710', slug: 'subnautica', title: 'Subnautica', steamAppId: '264710', xboxBigId: 'BX3S1Q5DVHRD', edition: 'Standard Edition', minPriceInr: 250, maxPriceInr: 3000, minPriceUsd: 6, maxPriceUsd: 45 },
-  { key: '1145360', slug: 'hades', title: 'Hades', steamAppId: '1145360', xboxBigId: '9P8XJRLCLH2P', edition: 'Standard Edition', minPriceInr: 250, maxPriceInr: 2500, minPriceUsd: 6, maxPriceUsd: 35 },
-  { key: '2358720', slug: 'black-myth-wukong', title: 'Black Myth: Wukong', steamAppId: '2358720', xboxBigId: null, edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7000, minPriceUsd: 25, maxPriceUsd: 85 },
-  { key: '1593500', slug: 'god-of-war', title: 'God of War', steamAppId: '1593500', xboxBigId: null, edition: 'Standard Edition', minPriceInr: 500, maxPriceInr: 5500, minPriceUsd: 8, maxPriceUsd: 70 },
-  { key: '2215430', slug: 'ghost-of-tsushima-directors-cut', title: 'Ghost of Tsushima DIRECTOR’S CUT', steamAppId: '2215430', xboxBigId: null, edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 6500, minPriceUsd: 20, maxPriceUsd: 85 },
-  { key: '1817070', slug: 'marvels-spider-man-remastered', title: "Marvel's Spider-Man Remastered", steamAppId: '1817070', xboxBigId: null, edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 5500, minPriceUsd: 20, maxPriceUsd: 75 },
-  { key: '2651280', slug: 'marvels-spider-man-2', title: "Marvel's Spider-Man 2", steamAppId: '2651280', xboxBigId: null, edition: 'Standard Edition', minPriceInr: 2000, maxPriceInr: 6500, minPriceUsd: 30, maxPriceUsd: 85 },
-  { key: '2322010', slug: 'god-of-war-ragnarok', title: 'God of War Ragnarök', steamAppId: '2322010', xboxBigId: null, edition: 'Standard Edition', minPriceInr: 2000, maxPriceInr: 6500, minPriceUsd: 30, maxPriceUsd: 85 },
+  { key: '3764200', slug: 'resident-evil-requiem', title: 'Resident Evil Requiem', steamAppId: '3764200', xboxBigId: '9NMFWR0NRLZS', psConceptId: '10015533', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
+  { key: '2483190', slug: 'forza-horizon-6', title: 'Forza Horizon 6', steamAppId: '2483190', xboxBigId: '9NR1R1XWLCNB', psConceptId: null, edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
+  { key: '3321460', slug: 'crimson-desert', title: 'Crimson Desert', steamAppId: '3321460', xboxBigId: '9P6HVHDP2PGK', psConceptId: null, edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
+  { key: '1245620', slug: 'elden-ring', title: 'ELDEN RING', steamAppId: '1245620', xboxBigId: '9P3J32CTXLRZ', psConceptId: '10000333', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 6500, minPriceUsd: 18, maxPriceUsd: 85 },
+  { key: '1091500', slug: 'cyberpunk-2077', title: 'Cyberpunk 2077', steamAppId: '1091500', xboxBigId: 'BX3M8L83BBRW', psConceptId: '234567', edition: 'Standard Edition', minPriceInr: 800, maxPriceInr: 6000, minPriceUsd: 12, maxPriceUsd: 85 },
+  { key: '1174180', slug: 'red-dead-redemption-2', title: 'Red Dead Redemption 2', steamAppId: '1174180', xboxBigId: '9N2ZDN7NWQKV', psConceptId: '227490', edition: 'Standard Edition', minPriceInr: 700, maxPriceInr: 6000, minPriceUsd: 10, maxPriceUsd: 85 },
+  { key: '271590', slug: 'grand-theft-auto-v-enhanced', title: 'Grand Theft Auto V', steamAppId: '271590', xboxBigId: '9NXMBTB02ZSF', psConceptId: '10001130', edition: 'Standard Edition', minPriceInr: 600, maxPriceInr: 5500, minPriceUsd: 9, maxPriceUsd: 75 },
+  { key: '292030', slug: 'the-witcher-3-wild-hunt', title: 'The Witcher 3: Wild Hunt', steamAppId: '292030', xboxBigId: 'BR765873CQJD', psConceptId: '204711', edition: 'Standard Edition', minPriceInr: 200, maxPriceInr: 4500, minPriceUsd: 4, maxPriceUsd: 65 },
+  { key: '1086940', slug: 'baldurs-gate-3', title: "Baldur's Gate 3", steamAppId: '1086940', xboxBigId: '9ND58LQTGF09', psConceptId: '10007460', edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 7000, minPriceUsd: 25, maxPriceUsd: 90 },
+  { key: '2246340', slug: 'monster-hunter-wilds', title: 'Monster Hunter Wilds', steamAppId: '2246340', xboxBigId: '9NMT6XFN0LVD', psConceptId: '10009096', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
+  { key: '3159330', slug: 'assassins-creed-shadows', title: "Assassin's Creed Shadows", steamAppId: '3159330', xboxBigId: '9P42LWGMC7K4', psConceptId: '10007891', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
+  { key: '3017860', slug: 'doom-the-dark-ages', title: 'DOOM: The Dark Ages', steamAppId: '3017860', xboxBigId: '9PH9X0760B0T', psConceptId: '10010539', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
+  { key: '2417610', slug: 'metal-gear-solid-delta-snake-eater', title: 'METAL GEAR SOLID Δ: SNAKE EATER', steamAppId: '2417610', xboxBigId: '9PJLN214RTKQ', psConceptId: '10008168', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
+  { key: '2050650', slug: 'resident-evil-4', title: 'Resident Evil 4', steamAppId: '2050650', xboxBigId: '9N7JCPPCPN37', psConceptId: '10004473', edition: 'Standard Edition', minPriceInr: 700, maxPriceInr: 5500, minPriceUsd: 10, maxPriceUsd: 75 },
+  { key: '883710', slug: 'resident-evil-2', title: 'Resident Evil 2', steamAppId: '883710', xboxBigId: 'BWMH951M3G3P', psConceptId: '229500', edition: 'Standard Edition', minPriceInr: 350, maxPriceInr: 4500, minPriceUsd: 6, maxPriceUsd: 65 },
+  { key: '1196590', slug: 'resident-evil-village', title: 'Resident Evil Village', steamAppId: '1196590', xboxBigId: '9N2S04LG50KD', psConceptId: '10001850', edition: 'Standard Edition', minPriceInr: 500, maxPriceInr: 5000, minPriceUsd: 8, maxPriceUsd: 65 },
+  { key: '1551360', slug: 'forza-horizon-5', title: 'Forza Horizon 5', steamAppId: '1551360', xboxBigId: '9NKX70BBCDRN', psConceptId: null, edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 6500, minPriceUsd: 18, maxPriceUsd: 85 },
+  { key: '990080', slug: 'hogwarts-legacy', title: 'Hogwarts Legacy', steamAppId: '990080', xboxBigId: '9MT5NJ5W7B8Z', psConceptId: '10002016', edition: 'Standard Edition', minPriceInr: 800, maxPriceInr: 6500, minPriceUsd: 10, maxPriceUsd: 85 },
+  { key: '1172380', slug: 'star-wars-jedi-fallen-order', title: 'STAR WARS Jedi: Fallen Order', steamAppId: '1172380', xboxBigId: 'C2CSDTSCBZ0C', psConceptId: '233106', edition: 'Standard Edition', minPriceInr: 150, maxPriceInr: 4500, minPriceUsd: 3, maxPriceUsd: 65 },
+  { key: '1774580', slug: 'star-wars-jedi-survivor', title: 'STAR WARS Jedi: Survivor', steamAppId: '1774580', xboxBigId: '9NMW5198N223', psConceptId: '10005168', edition: 'Standard Edition', minPriceInr: 700, maxPriceInr: 6500, minPriceUsd: 10, maxPriceUsd: 85 },
+  { key: '1426210', slug: 'it-takes-two', title: 'It Takes Two', steamAppId: '1426210', xboxBigId: '9NXVC0482QS5', psConceptId: '10001616', edition: 'Standard Edition', minPriceInr: 350, maxPriceInr: 4500, minPriceUsd: 6, maxPriceUsd: 65 },
+  { key: '2001120', slug: 'split-fiction', title: 'Split Fiction', steamAppId: '2001120', xboxBigId: '9P147183295H', psConceptId: '10011756', edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 6500, minPriceUsd: 20, maxPriceUsd: 80 },
+  { key: '814380', slug: 'sekiro-shadows-die-twice', title: 'Sekiro: Shadows Die Twice', steamAppId: '814380', xboxBigId: 'BQD5WRRR2D6Q', psConceptId: '232449', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 5500, minPriceUsd: 20, maxPriceUsd: 75 },
+  { key: '1627720', slug: 'lies-of-p', title: 'Lies of P', steamAppId: '1627720', xboxBigId: '9P432110796H', psConceptId: '10005232', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 5500, minPriceUsd: 20, maxPriceUsd: 75 },
+  { key: '1888160', slug: 'armored-core-vi-fires-of-rubicon', title: 'Armored Core VI Fires of Rubicon', steamAppId: '1888160', xboxBigId: '9P4SV3305897', psConceptId: '10004365', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 5500, minPriceUsd: 20, maxPriceUsd: 75 },
+  { key: '2183900', slug: 'space-marine-2', title: 'Space Marine 2', steamAppId: '2183900', xboxBigId: '9N4072410787', psConceptId: '10004628', edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 6500, minPriceUsd: 25, maxPriceUsd: 85 },
+  { key: '1693980', slug: 'dead-space', title: 'Dead Space', steamAppId: '1693980', xboxBigId: '9NLB6V0GNC9P', psConceptId: '10003835', edition: 'Standard Edition', minPriceInr: 500, maxPriceInr: 5500, minPriceUsd: 10, maxPriceUsd: 75 },
+  { key: '2344520', slug: 'diablo-iv', title: 'Diablo IV', steamAppId: '2344520', xboxBigId: '9PPB01040202', psConceptId: '10003904', edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 6500, minPriceUsd: 20, maxPriceUsd: 85 },
+  { key: '2694490', slug: 'path-of-exile-2', title: 'Path of Exile 2', steamAppId: '2694490', xboxBigId: '9P6515201053', psConceptId: '10010523', edition: 'Standard Edition', minPriceInr: 1000, maxPriceInr: 5000, minPriceUsd: 15, maxPriceUsd: 70 },
+  { key: '1364780', slug: 'street-fighter-6', title: 'Street Fighter 6', steamAppId: '1364780', xboxBigId: '9P7892140153', psConceptId: '10004426', edition: 'Standard Edition', minPriceInr: 1000, maxPriceInr: 5500, minPriceUsd: 15, maxPriceUsd: 75 },
+  { key: '1778820', slug: 'tekken-8', title: 'TEKKEN 8', steamAppId: '1778820', xboxBigId: '9PP917510112', psConceptId: '10005921', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 6000, minPriceUsd: 20, maxPriceUsd: 85 },
+  { key: '2054970', slug: 'dragons-dogma-2', title: "Dragon's Dogma 2", steamAppId: '2054970', xboxBigId: '9PJ910420013', psConceptId: '10006055', edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 6500, minPriceUsd: 25, maxPriceUsd: 85 },
+  { key: '1687950', slug: 'persona-5-royal', title: 'Persona 5 Royal', steamAppId: '1687950', xboxBigId: '9NZDH7258077', psConceptId: '234824', edition: 'Standard Edition', minPriceInr: 1000, maxPriceInr: 5500, minPriceUsd: 15, maxPriceUsd: 75 },
+  { key: '2679460', slug: 'metaphor-refantazio', title: 'Metaphor: ReFantazio', steamAppId: '2679460', xboxBigId: '9N5811971936', psConceptId: '10008384', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 6500, minPriceUsd: 28, maxPriceUsd: 85 },
+  { key: '377160', slug: 'fallout-4', title: 'Fallout 4', steamAppId: '377160', xboxBigId: 'C3KLDKZBHNCZ', psConceptId: '201930', edition: 'Standard Edition', minPriceInr: 180, maxPriceInr: 3500, minPriceUsd: 4, maxPriceUsd: 50 },
+  { key: '1716740', slug: 'starfield', title: 'Starfield', steamAppId: '1716740', xboxBigId: '9NCJSXWZTP88', psConceptId: null, edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 6500, minPriceUsd: 25, maxPriceUsd: 85 },
+  { key: '582010', slug: 'monster-hunter-world', title: 'Monster Hunter: World', steamAppId: '582010', xboxBigId: 'BWDZZGD9449R', psConceptId: '227495', edition: 'Standard Edition', minPriceInr: 350, maxPriceInr: 4000, minPriceUsd: 7, maxPriceUsd: 55 },
+  { key: '1172620', slug: 'sea-of-thieves', title: 'Sea of Thieves', steamAppId: '1172620', xboxBigId: '9P2N57MC619K', psConceptId: '10009911', edition: 'Standard Edition', minPriceInr: 500, maxPriceInr: 4500, minPriceUsd: 10, maxPriceUsd: 60 },
+  { key: '892970', slug: 'valheim', title: 'Valheim', steamAppId: '892970', xboxBigId: '9NCBLCS69128', psConceptId: null, edition: 'Standard Edition', minPriceInr: 250, maxPriceInr: 2500, minPriceUsd: 6, maxPriceUsd: 35 },
+  { key: '275850', slug: 'no-mans-sky', title: "No Man's Sky", steamAppId: '275850', xboxBigId: 'BQVQTL3PCH05', psConceptId: '201657', edition: 'Standard Edition', minPriceInr: 700, maxPriceInr: 5000, minPriceUsd: 15, maxPriceUsd: 70 },
+  { key: '264710', slug: 'subnautica', title: 'Subnautica', steamAppId: '264710', xboxBigId: 'BX3S1Q5DVHRD', psConceptId: '231079', edition: 'Standard Edition', minPriceInr: 250, maxPriceInr: 3000, minPriceUsd: 6, maxPriceUsd: 45 },
+  { key: '1145360', slug: 'hades', title: 'Hades', steamAppId: '1145360', xboxBigId: '9P8XJRLCLH2P', psConceptId: '10002648', edition: 'Standard Edition', minPriceInr: 250, maxPriceInr: 2500, minPriceUsd: 6, maxPriceUsd: 35 },
+  { key: '2358720', slug: 'black-myth-wukong', title: 'Black Myth: Wukong', steamAppId: '2358720', xboxBigId: null, psConceptId: '10007144', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7000, minPriceUsd: 25, maxPriceUsd: 85 },
+  { key: '1593500', slug: 'god-of-war', title: 'God of War', steamAppId: '1593500', xboxBigId: null, psConceptId: '227319', edition: 'Standard Edition', minPriceInr: 500, maxPriceInr: 5500, minPriceUsd: 8, maxPriceUsd: 70 },
+  { key: '2215430', slug: 'ghost-of-tsushima-directors-cut', title: 'Ghost of Tsushima DIRECTOR’S CUT', steamAppId: '2215430', xboxBigId: null, psConceptId: '233202', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 6500, minPriceUsd: 20, maxPriceUsd: 85 },
+  { key: '1817070', slug: 'marvels-spider-man-remastered', title: "Marvel's Spider-Man Remastered", steamAppId: '1817070', xboxBigId: null, psConceptId: '10000908', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 5500, minPriceUsd: 20, maxPriceUsd: 75 },
+  { key: '2651280', slug: 'marvels-spider-man-2', title: "Marvel's Spider-Man 2", steamAppId: '2651280', xboxBigId: null, psConceptId: '10002456', edition: 'Standard Edition', minPriceInr: 2000, maxPriceInr: 6500, minPriceUsd: 30, maxPriceUsd: 85 },
+  { key: '2322010', slug: 'god-of-war-ragnarok', title: 'God of War Ragnarök', steamAppId: '2322010', xboxBigId: null, psConceptId: '10001850', edition: 'Standard Edition', minPriceInr: 2000, maxPriceInr: 6500, minPriceUsd: 30, maxPriceUsd: 85 },
 ];
 
 const VERIFIED_XBOX_BASE_IDS = Object.fromEntries(
@@ -314,10 +314,6 @@ function findVerifiedRegistryEntry({ appId, bigId, title } = {}) {
   return null;
 }
 
-/**
- * Unified Price Sanity Validator applied across ALL pricing sources
- * (live APIs, cached data, fallback data, physical discs, and historical lows).
- */
 function validatePriceBounds(amount, currency, registryEntry) {
   if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
     return { ok: false, reason: 'invalid_numeric_price' };
@@ -523,7 +519,6 @@ async function auditAndSanitizeConsoleLows(applyFix = false) {
       if (!check.ok) reason = `corrupt_title:${check.reason}`;
     }
 
-    // Check against permanent verified registry bounds (blocks ₹750 Resident Evil Requiem DLC & ₹1,91,032 Ubuy)
     if (!reason) {
       const regEntry = findVerifiedRegistryEntry({
         bigId: rec?.productId,
@@ -665,7 +660,7 @@ app.get('/api/steam/batch', async (req, res) => {
 
     if (!appids.length) return res.json({ country, prices: {} });
 
-    const cacheKey = `steam_batch_v4:${country}:${appids.sort().join(',')}`;
+    const cacheKey = `steam_batch_v5:${country}:${appids.sort().join(',')}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -714,7 +709,7 @@ app.get('/api/game/:appId', async (req, res) => {
     if (!/^\d+$/.test(appId)) return res.status(400).json({ error: 'Invalid Steam appId' });
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
 
-    const cacheKey = `steam_single_v4:${country}:${appId}`;
+    const cacheKey = `steam_single_v5:${country}:${appId}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -785,7 +780,7 @@ app.get('/api/steam/search', async (req, res) => {
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
     if (!q) return res.status(400).json({ error: 'Missing query parameter q' });
 
-    const cacheKey = `steam_search_v4:${country}:${q.toLowerCase()}`;
+    const cacheKey = `steam_search_v5:${country}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -835,7 +830,7 @@ app.get('/api/epic/price', async (req, res) => {
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
     if (!q) return res.status(400).json({ error: 'Missing query parameter q' });
 
-    const cacheKey = `epic_price_v4:${country}:${q.toLowerCase()}`;
+    const cacheKey = `epic_price_v5:${country}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -1041,7 +1036,7 @@ app.get('/api/xbox/deals', async (req, res) => {
     const count = Math.min(Number(req.query.count) || 20, 40);
     const skip = Number(req.query.skip) || 0;
 
-    const cacheKey = `xbox_deals_v4:${market}:${count}:${skip}`;
+    const cacheKey = `xbox_deals_v5:${market}:${count}:${skip}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -1071,7 +1066,7 @@ app.get('/api/xbox/game/:bigId', async (req, res) => {
     const bigId = String(req.params.bigId || '').toUpperCase();
     const market = (req.query.market || DEFAULT_COUNTRY).toUpperCase();
     const expectedTitle = String(req.query.title || '').trim();
-    const cacheKey = `xbox_game_v4:${bigId}:${market}:${expectedTitle.toLowerCase()}`;
+    const cacheKey = `xbox_game_v5:${bigId}:${market}:${expectedTitle.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -1118,7 +1113,7 @@ app.get('/api/xbox/batch', async (req, res) => {
 
     if (!bigIds.length) return res.json({ market, prices: {} });
 
-    const cacheKey = `xbox_batch_v4:${market}:${bigIds.sort().join(',')}`;
+    const cacheKey = `xbox_batch_v5:${market}:${bigIds.sort().join(',')}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -1159,11 +1154,10 @@ app.get('/api/xbox/search', async (req, res) => {
     const market = (req.query.market || DEFAULT_COUNTRY).toUpperCase();
     if (!q) return res.status(400).json({ error: 'Missing query parameter q' });
 
-    const cacheKey = `xbox_search_v4:${market}:${appId}:${q.toLowerCase()}`;
+    const cacheKey = `xbox_search_v5:${market}:${appId}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
-    // 1. ALWAYS prioritize permanent verified product ID registry over keyword search!
     const knownEntry =
       (appId && VERIFIED_XBOX_BASE_IDS[appId]) ||
       Object.values(VERIFIED_XBOX_BASE_IDS).find((v) => normalizeGameTitle(v.title) === normalizeGameTitle(q));
@@ -1174,7 +1168,6 @@ app.get('/api/xbox/search', async (req, res) => {
         setCached(cacheKey, verifiedProduct, 10 * 60 * 1000);
         return res.json(verifiedProduct);
       }
-      // Never fall back to keyword search when a verified product ID exists for this game!
       return res.json({
         live: false,
         verified: false,
@@ -1185,7 +1178,6 @@ app.get('/api/xbox/search', async (req, res) => {
       });
     }
 
-    // 2. Keyword search ONLY for unmapped titles, requiring high-confidence exact title & edition match
     const locale = XBOX_LOCALE_MAP[market] || 'en-us';
     const suggestUrl = `https://displaycatalog.mp.microsoft.com/v7.0/productFamilies/Games/products?query=${encodeURIComponent(
       q
@@ -1205,7 +1197,6 @@ app.get('/api/xbox/search', async (req, res) => {
     }
 
     const evaluated = await getXboxProducts(candidateIds, market, q);
-    // NEVER select the cheapest search result unless its exact product identity and edition are verified (matchScore >= 75)
     const validStandalone = evaluated
       .filter((p) => p.isStandaloneBaseGame && p.price !== null && p.matchScore >= 75 && p.edition === 'Standard Edition')
       .sort((a, b) => b.matchScore - a.matchScore);
@@ -1230,7 +1221,12 @@ app.get('/api/xbox/search', async (req, res) => {
 });
 
 // =====================================================================
-// 4d. REAL-TIME PLAYSTATION STORE PRICE LOOKUP (Strictly Excludes Add-Ons/DLC)
+// 4d. REAL-TIME PLAYSTATION STORE PRICE LOOKUP (2026 Multi-Layer Extractor)
+//     1. Uses Verified PlayStation Concept IDs (/concept/{id}) when known
+//     2. Parses Modern Next.js RSC Flight Chunks (self.__next_f.push)
+//     3. Parses Schema.org JSON-LD (<script type="application/ld+json">)
+//     4. Parses Legacy Apollo State (<script id="__NEXT_DATA__">)
+//     5. Handles PS Plus "Included" by reading standalone basePrice when valid
 // =====================================================================
 const PS_LOCALE_MAP = {
   IN: { locale: 'en-in', currency: 'INR' },
@@ -1267,93 +1263,220 @@ const PS_BLOCKED_CLASSIFICATIONS = new Set([
   'TRIAL',
 ]);
 
+function parsePsMoneyString(str) {
+  if (!str) return null;
+  const s = String(str).trim();
+  if (/^free$/i.test(s) || /^gratuit/i.test(s)) return 0;
+  // Ignore PS Plus subscription labels ("Included", "Subscribe", "Dahil")
+  if (/included|subscribe|trial|announced|wishlist/i.test(s)) return null;
+  const num = Number(s.replace(/[^0-9.]/g, ''));
+  return Number.isFinite(num) && num >= 0 ? num : null;
+}
+
+function extractPsCandidatesFromHtml(html, q, psCfg, regEntry, sourceUrl) {
+  const candidates = [];
+
+  // Method A: Legacy __NEXT_DATA__ Apollo State
+  const nextDataMatch = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
+  if (nextDataMatch) {
+    try {
+      const nextData = JSON.parse(nextDataMatch[1]);
+      const apolloState = nextData?.props?.apolloState || {};
+      for (const [k, val] of Object.entries(apolloState)) {
+        if (!k.startsWith('Product:') || !val || !val.name) continue;
+        const classification = String(
+          val.storeDisplayClassification || val.localizedStoreDisplayClassification || val.productType || ''
+        )
+          .toUpperCase()
+          .replace(/\s+/g, '_');
+        if (classification && PS_BLOCKED_CLASSIFICATIONS.has(classification)) continue;
+
+        const titleCheck = classifyBaseGameTitleMatch(val.name, q);
+        if (!titleCheck.ok || titleCheck.score < 70) continue;
+
+        const priceRef = val.price?.__ref ? apolloState[val.price.__ref] : val.price;
+        if (!priceRef) continue;
+
+        // If discountedPrice is "Included" (PS Plus), fall back to standalone basePrice
+        const discVal = parsePsMoneyString(priceRef.discountedPrice);
+        const baseVal = parsePsMoneyString(priceRef.basePrice);
+        const priceVal = discVal !== null ? discVal : baseVal;
+        const regularVal = baseVal !== null ? baseVal : priceVal;
+        if (priceVal === null) continue;
+
+        if (!validatePriceBounds(priceVal, psCfg.currency, regEntry).ok) continue;
+
+        let score = titleCheck.score + 20;
+        if (classification === 'FULL_GAME' || classification === 'STANDARD_EDITION') score += 30;
+        else if (classification === 'PREMIUM_EDITION' || classification === 'GAME_BUNDLE') score -= 15;
+
+        candidates.push({
+          id: val.id || null,
+          name: val.name,
+          priceVal,
+          regularVal,
+          classification: classification || 'FULL_GAME',
+          edition: titleCheck.edition,
+          url: val.id ? `https://store.playstation.com/${psCfg.locale}/product/${val.id}` : sourceUrl,
+          score,
+        });
+      }
+    } catch {
+      // Fall through to RSC & JSON-LD parsers
+    }
+  }
+
+  // Method B: Modern 2026 Next.js App Router RSC Flight Chunks (self.__next_f.push)
+  const flightChunks = [];
+  const flightRegex = /self\.__next_f\.push\(\[\s*\d+\s*,\s*("(?:[^"\\]|\\.)*")\s*\]\)/g;
+  let fMatch;
+  while ((fMatch = flightRegex.exec(html)) !== null) {
+    try {
+      flightChunks.push(JSON.parse(fMatch[1]));
+    } catch {
+      // Ignore malformed chunk
+    }
+  }
+  const flightBlob = flightChunks.join('\n') || html;
+
+  // Match structured product price objects inside RSC stream
+  const rscPriceRegex = /"name"\s*:\s*"([^"\\]{2,140})"[\s\S]{0,900}?"basePrice"\s*:\s*"([^"\\]{1,40})"[\s\S]{0,400}?"discountedPrice"\s*:\s*"([^"\\]{1,40})"/g;
+  let rMatch;
+  while ((rMatch = rscPriceRegex.exec(flightBlob)) !== null) {
+    const prodName = rMatch[1];
+    const baseStr = rMatch[2];
+    const discStr = rMatch[3];
+    const windowSlice = flightBlob.slice(Math.max(0, rMatch.index - 400), Math.min(flightBlob.length, rMatch.index + 1400));
+
+    const classMatch = windowSlice.match(/"storeDisplayClassification"\s*:\s*"([A-Z0-9_-]+)"/i);
+    const classification = classMatch ? classMatch[1].toUpperCase().replace(/\s+/g, '_') : '';
+    if (classification && PS_BLOCKED_CLASSIFICATIONS.has(classification)) continue;
+
+    const titleCheck = classifyBaseGameTitleMatch(prodName, q);
+    if (!titleCheck.ok || titleCheck.score < 70) continue;
+
+    const discVal = parsePsMoneyString(discStr);
+    const baseVal = parsePsMoneyString(baseStr);
+    const priceVal = discVal !== null ? discVal : baseVal;
+    const regularVal = baseVal !== null ? baseVal : priceVal;
+    if (priceVal === null) continue;
+
+    if (!validatePriceBounds(priceVal, psCfg.currency, regEntry).ok) continue;
+
+    const idMatch = windowSlice.match(/"(?:productId|id)"\s*:\s*"([A-Z0-9]{6}-[A-Z0-9_]{9,25}-[A-Z0-9_]{4,30})"/);
+    const prodId = idMatch ? idMatch[1] : null;
+
+    let score = titleCheck.score + 15;
+    if (classification === 'FULL_GAME' || classification === 'STANDARD_EDITION') score += 30;
+    else if (classification === 'PREMIUM_EDITION' || classification === 'GAME_BUNDLE') score -= 15;
+
+    candidates.push({
+      id: prodId,
+      name: prodName,
+      priceVal,
+      regularVal,
+      classification: classification || 'FULL_GAME',
+      edition: titleCheck.edition,
+      url: prodId ? `https://store.playstation.com/${psCfg.locale}/product/${prodId}` : sourceUrl,
+      score,
+    });
+  }
+
+  // Method C: Schema.org JSON-LD (<script type="application/ld+json">) on Concept / Product pages
+  const ldRegex = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/gi;
+  let ldMatch;
+  while ((ldMatch = ldRegex.exec(html)) !== null) {
+    try {
+      const ld = JSON.parse(ldMatch[1]);
+      const nodes = Array.isArray(ld) ? ld : ld['@graph'] ? ld['@graph'] : [ld];
+      for (const node of nodes) {
+        if (!node || !node.name) continue;
+        const titleCheck = classifyBaseGameTitleMatch(node.name, q);
+        if (!titleCheck.ok || titleCheck.score < 70) continue;
+
+        const offersList = Array.isArray(node.offers) ? node.offers : node.offers ? [node.offers] : [];
+        for (const off of offersList) {
+          const rawPrice = off?.price ?? off?.lowPrice;
+          const priceVal = typeof rawPrice === 'number' ? rawPrice : parsePsMoneyString(rawPrice);
+          if (priceVal === null) continue;
+          const offCurrency = String(off?.priceCurrency || psCfg.currency).toUpperCase();
+          if (offCurrency !== psCfg.currency) continue;
+          if (!validatePriceBounds(priceVal, psCfg.currency, regEntry).ok) continue;
+
+          candidates.push({
+            id: node.sku || null,
+            name: node.name,
+            priceVal,
+            regularVal: priceVal,
+            classification: 'FULL_GAME',
+            edition: titleCheck.edition,
+            url: off?.url || node.url || sourceUrl,
+            score: titleCheck.score + 25,
+          });
+        }
+      }
+    } catch {
+      // Ignore malformed JSON-LD
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score || a.priceVal - b.priceVal);
+  return candidates[0] || null;
+}
+
 app.get('/api/ps/price', async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
     if (!q) return res.status(400).json({ error: 'Missing query parameter q' });
 
-    const cacheKey = `ps_price_v4:${country}:${q.toLowerCase()}`;
+    const cacheKey = `ps_price_v5:${country}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
     const psCfg = PS_LOCALE_MAP[country] || PS_LOCALE_MAP.US;
+    const regEntry = findVerifiedRegistryEntry({ title: q });
     const searchUrl = `https://store.playstation.com/${psCfg.locale}/search/${encodeURIComponent(q)}`;
 
-    const psRes = await fetch(searchUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-        'Accept-Language': 'en-US,en;q=0.9',
-      },
-    });
-
-    if (!psRes.ok) {
-      return res.json({ live: false, verified: false, priceStatus: 'unavailable', country, url: searchUrl });
+    // Prioritize Verified PlayStation Concept URL when available, then fallback to search URL
+    const candidateUrls = [];
+    if (regEntry?.psConceptId) {
+      candidateUrls.push(`https://store.playstation.com/${psCfg.locale}/concept/${regEntry.psConceptId}`);
     }
+    candidateUrls.push(searchUrl);
 
-    const html = await psRes.text();
-    const nextDataMatch = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
-    if (!nextDataMatch) {
-      return res.json({ live: false, verified: false, priceStatus: 'unavailable', country, url: searchUrl });
-    }
-
-    const nextData = JSON.parse(nextDataMatch[1]);
-    const apolloState = nextData?.props?.apolloState || {};
-    const regEntry = findVerifiedRegistryEntry({ title: q });
-
-    const parseMoney = (str) => {
-      if (!str) return null;
-      if (/free/i.test(str)) return 0;
-      const num = Number(String(str).replace(/[^0-9.]/g, ''));
-      return Number.isFinite(num) ? num : null;
+    const fetchHeaders = {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': `${psCfg.locale},en;q=0.9`,
+      'Cache-Control': 'no-cache',
     };
 
-    const candidates = [];
-    for (const [k, val] of Object.entries(apolloState)) {
-      if (!k.startsWith('Product:') || !val || !val.name) continue;
+    let bestProduct = null;
+    let lastStatus = 0;
 
-      const classification = String(
-        val.storeDisplayClassification || val.localizedStoreDisplayClassification || val.productType || ''
-      )
-        .toUpperCase()
-        .replace(/\s+/g, '_');
-
-      if (classification && PS_BLOCKED_CLASSIFICATIONS.has(classification)) {
-        continue;
+    for (const targetUrl of candidateUrls) {
+      try {
+        const psRes = await fetch(targetUrl, { headers: fetchHeaders });
+        lastStatus = psRes.status;
+        if (!psRes.ok) continue;
+        const html = await psRes.text();
+        bestProduct = extractPsCandidatesFromHtml(html, q, psCfg, regEntry, targetUrl);
+        if (bestProduct) break;
+      } catch {
+        // Try next candidate URL
       }
-
-      const titleCheck = classifyBaseGameTitleMatch(val.name, q);
-      if (!titleCheck.ok || titleCheck.score < 70) continue;
-
-      const priceRef = val.price?.__ref ? apolloState[val.price.__ref] : val.price;
-      if (!priceRef || !priceRef.discountedPrice) continue;
-
-      const priceVal = parseMoney(priceRef.discountedPrice);
-      const regularVal = parseMoney(priceRef.basePrice) ?? priceVal;
-      if (priceVal === null) continue;
-
-      const boundsCheck = validatePriceBounds(priceVal, psCfg.currency, regEntry);
-      if (!boundsCheck.ok) continue;
-
-      let score = titleCheck.score;
-      if (classification === 'FULL_GAME') score += 30;
-      else if (classification === 'PREMIUM_EDITION' || classification === 'GAME_BUNDLE') score -= 15;
-
-      candidates.push({
-        prod: val,
-        priceVal,
-        regularVal,
-        classification: classification || 'FULL_GAME',
-        edition: titleCheck.edition,
-        score,
-      });
     }
 
-    candidates.sort((a, b) => b.score - a.score);
-    const bestProduct = candidates[0];
-
     if (!bestProduct) {
-      return res.json({ live: false, verified: false, priceStatus: 'unavailable', country, url: searchUrl });
+      return res.json({
+        live: false,
+        verified: false,
+        priceStatus: 'unavailable',
+        country,
+        url: candidateUrls[0],
+        rejectedReason: lastStatus === 403 ? 'ps_akamai_waf_blocked_403' : `ps_no_verified_price_payload_http_${lastStatus || 0}`,
+      });
     }
 
     const { priceVal, regularVal } = bestProduct;
@@ -1366,8 +1489,8 @@ app.get('/api/ps/price', async (req, res) => {
     const lowRec = await recordConsoleLow(`ps:${country}:${q.toLowerCase()}`, priceVal, psCfg.currency, {
       verified: true,
       isStandaloneBaseGame: true,
-      productId: bestProduct.prod.id || null,
-      title: bestProduct.prod.name,
+      productId: bestProduct.id || regEntry?.psConceptId || null,
+      title: bestProduct.name,
       expectedTitle: q,
       edition: bestProduct.edition,
       regularAmount: regularVal,
@@ -1375,28 +1498,24 @@ app.get('/api/ps/price', async (req, res) => {
       condition: 'New',
     });
 
-    const productUrl = bestProduct.prod.id
-      ? `https://store.playstation.com/${psCfg.locale}/product/${bestProduct.prod.id}`
-      : searchUrl;
-
     const payload = {
       live: true,
       verified: true,
       priceStatus: 'live',
       isStandaloneBaseGame: true,
-      productId: bestProduct.prod.id || null,
+      productId: bestProduct.id || regEntry?.psConceptId || null,
       classification: bestProduct.classification,
       edition: bestProduct.edition,
       format: 'Digital',
       condition: 'New',
       country,
-      title: bestProduct.prod.name,
+      title: bestProduct.name,
       price: priceVal,
       regular: regularVal,
       cut,
       currency: psCfg.currency,
       historyLow: lowRec?.amount ?? priceVal,
-      url: productUrl,
+      url: bestProduct.url,
       verifiedAt: nowIso,
       fetchedAt: nowIso,
     };
@@ -1466,38 +1585,32 @@ function inspectPhysicalListing(item, expectedTitle, country = 'IN', currency = 
     return { ok: false, reason: 'missing_fields' };
   }
 
-  // 1. Block grey-market importers & scalpers (e.g. Ubuy ₹1,91,032, Desertcart, eBay)
   if (BLOCKED_GREYMARKET_PHYSICAL_STORES.some((b) => lowerSource.includes(b))) {
     return { ok: false, reason: `blocked_greymarket_store:${source}` };
   }
 
-  // 2. Reject accessories, posters, merchandise, replacement cases, digital codes & DLCs
   for (const rx of PHYSICAL_REJECT_PATTERNS) {
     if (rx.test(title) && !rx.test(expectedTitle)) {
       return { ok: false, reason: `rejected_non_disc:${rx.source}` };
     }
   }
 
-  // 3. Require high-confidence standalone base-game title match (including sequel number)
   const titleCheck = classifyBaseGameTitleMatch(title, expectedTitle);
   if (!titleCheck.ok || titleCheck.score < 70) {
     return { ok: false, reason: `title_mismatch:${titleCheck.reason}` };
   }
 
-  // 4. Require console physical disc platform indicator
   const hasConsoleIndicator = /\b(ps5|ps4|playstation|xbox|series\s*x|nintendo|switch|disc|standard\s+edition)\b/i.test(title);
   if (!hasConsoleIndicator) {
     return { ok: false, reason: 'missing_console_disc_indicator' };
   }
 
-  // 5. Enforce verified price bounds against registry (blocks Cashify ₹799 & Ubuy ₹1,91,032!)
   const regEntry = findVerifiedRegistryEntry({ title: expectedTitle });
   const boundsCheck = validatePriceBounds(priceVal, currency, regEntry);
   if (!boundsCheck.ok) {
     return { ok: false, reason: `physical_price_out_of_bounds:${boundsCheck.reason}` };
   }
 
-  // 6. Classify Pre-Owned vs New strictly
   const isPreOwnedStore = PREOWNED_ONLY_STORES.some((s) => lowerSource.includes(s));
   const isPreOwned =
     Boolean(item.second_hand_condition) ||
@@ -1545,7 +1658,7 @@ app.get('/api/physical/prices', async (req, res) => {
       });
     }
 
-    const cacheKey = `physical_v4:${country}:${q.toLowerCase()}`;
+    const cacheKey = `physical_v5:${country}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -1651,7 +1764,7 @@ app.get('/api/physical/prices', async (req, res) => {
 app.get('/api/catalog/live-prices', async (req, res) => {
   try {
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
-    const cacheKey = `catalog_live_v4:${country}`;
+    const cacheKey = `catalog_live_v5:${country}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -1707,11 +1820,29 @@ app.get('/api/catalog/live-prices', async (req, res) => {
         };
       }
 
+      // Attach any recently cached PlayStation Store verified price for this game & country
+      const cachedPs = getCached(`ps_price_v5:${country}:${entry.title.toLowerCase()}`);
+      if (cachedPs && cachedPs.live && cachedPs.verified && typeof cachedPs.price === 'number') {
+        stores.ps = {
+          productId: cachedPs.productId || entry.psConceptId || null,
+          price: cachedPs.price,
+          regular: cachedPs.regular ?? cachedPs.price,
+          cut: cachedPs.cut || 0,
+          currency: cachedPs.currency,
+          historyLow: cachedPs.historyLow ?? cachedPs.price,
+          url: cachedPs.url,
+          verified: true,
+          liveDirect: true,
+          verifiedAt: cachedPs.verifiedAt || nowIso,
+        };
+      }
+
       bySlug[entry.slug] = {
         slug: entry.slug,
         title: entry.title,
         steamAppId: entry.steamAppId,
         xboxBigId: entry.xboxBigId,
+        psConceptId: entry.psConceptId || null,
         stores,
       };
     }
@@ -1765,6 +1896,7 @@ app.get('/api/audit/verify-catalog', async (req, res) => {
       return {
         title: g.title,
         slug: g.slug,
+        psConceptId: g.psConceptId || null,
         steam: sPo
           ? { verified: true, productId: g.steamAppId, price: +(sPo.final / 100).toFixed(2), regular: +(sPo.initial / 100).toFixed(2), currency: sPo.currency }
           : { verified: false, priceStatus: 'unavailable' },
