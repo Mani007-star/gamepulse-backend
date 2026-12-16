@@ -1,6 +1,6 @@
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
- * Build: v2026.12.16-catalog-r14
+ * Build: v2026.12.16-prices-r14.1
  * ----------------------------------------------------------------
  * Features:
  *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Concept ID & Regional Product IDs)
@@ -65,7 +65,7 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
-const BUILD_VERSION = 'v2026.12.16-catalog-r14';
+const BUILD_VERSION = 'v2026.12.16-prices-r14.1';
 
 // =====================================================================
 // In-Memory TTL Cache (v8 — purged on restart & validated on read/write)
@@ -1698,7 +1698,8 @@ app.get('/api/health', (req, res) => {
     itadConfigured: Boolean(ITAD_API_KEY),
     physicalLiveConfigured: Boolean(SERPAPI_KEY),
     verifiedRegistryCount: VERIFIED_PRODUCT_REGISTRY.length,
-    additionalMappings:{xbox:expansion.filter(e=>e.xboxBigId).length,playstation:expandedPS.length},
+    regionalRefresh:Object.fromEntries([...xboxMarkets].map(([c,state])=>[c,{xbox:xboxSnapshot(c).length,xboxLoading:!!state.loading,xboxBatchErrors:state.errors,playStation:psRound.get(c)?.prices.size||0,playStationLoading:!!psRound.get(c)?.busy}])),
+    additionalMappings:{xbox:expansion.filter(e=>e.xboxBigId).length,playstation:expansion.filter(g=>g.stores.includes('ps')).length},
     learnedPsMappingsCount: Object.keys(learnedPsMappings).length,
     timestamp: new Date().toISOString(),
   });
@@ -2698,7 +2699,8 @@ async function getXboxProducts(bigIds, market = DEFAULT_COUNTRY, expectedTitle =
     ','
   )}&market=${market}&languages=${locale}&MS-CV=DGU1mcuYo0WMMp`;
   // Use stable English store titles while keeping the selected local market and currency.
-  const res = await fetch(url);
+  const res = await globalThis.fetch(url,{signal:AbortSignal.timeout(10000)});
+  if(res.status===429)xboxCooldown=Date.now()+Math.min(600000,Math.max(30000,(Number(res.headers.get('retry-after'))||60)*1000));
   if (!res.ok) throw new Error(`Xbox Catalog ${res.status}`);
   const json = await res.json();
   return Promise.all((json.Products || []).filter(p=>bigIds.includes(p.ProductId))
@@ -2744,7 +2746,7 @@ app.get('/api/xbox/game/:bigId', async (req, res) => {
     if (!/^[A-Z0-9]{10,16}$/.test(bigId)) return res.status(400).json({error:'Invalid Xbox ID'});
     const cacheKey = `xbox_game_v8:${bigId}:${market}:${expectedTitle.toLowerCase()}`;
     const cached = getCached(cacheKey);
-    if (cached) return res.json(cached);
+    if (cached&&usablePrice(cached)) return res.json(cached);
 
     if (BLOCKED_XBOX_ADDON_IDS.has(bigId)) {
       return res.json({
@@ -2771,6 +2773,7 @@ app.get('/api/xbox/game/:bigId', async (req, res) => {
       });
     }
 
+    rememberXbox(market,product);
     setCached(cacheKey, product, 5 * 60 * 1000);
     res.json(product);
   } catch (err) {
@@ -2789,13 +2792,8 @@ app.get('/api/xbox/batch', async (req, res) => {
 
     if (!bigIds.length) return res.json({ market, prices: {} });
 
-    const cacheKey = `xbox_batch_v8:${market}:${bigIds.sort().join(',')}`;
-    const cached = getCached(cacheKey);
-    if (cached) return res.json(cached);
-
-    const products = bigIds.every(id=>VERIFIED_BY_XBOX_BIGID.has(id))
-      ? ((await catalogXbox(market)).data||[]).filter(p=>bigIds.includes(p.bigId))
-      : await getXboxProducts(bigIds, market);
+    // Never consult the aggregate snapshot for missing products.
+    const products=await loadXboxIds(market,bigIds,true);
     const prices = {};
     for (const p of products) {
       if (p.isStandaloneBaseGame && p.price && typeof p.price.amount === 'number') {
@@ -2820,7 +2818,7 @@ app.get('/api/xbox/batch', async (req, res) => {
     }
 
     const payload = { market, count: Object.keys(prices).length, prices };
-    setCached(cacheKey, payload, payload.count ? 5 * 60 * 1000 : 30000);
+    res.set('Cache-Control','no-store');
     res.json(payload);
   } catch (err) {
     res.status(500).json({ error: 'Price service unavailable' });
@@ -3354,7 +3352,11 @@ async function fetchPsPriceFromChihiro(q, country, psCfg, regEntry) {
           plusReward || /included|ps\s*plus/i.test(String(sku.display_price || '')) ? 'PlayStation Plus' : null;
 
         const rawNumericBase = typeof sku.price === 'number' && sku.price > 0 ? sku.price / (psCfg.decimals === 0 ? 1 : 100) : null;
-        const baseVal = parsePsMoneyString(sku.display_price) ?? rawNumericBase;
+        const shown=String(sku.display_price||'');
+        if(/included|trial|subscribe|free|ps\s*plus/i.test(shown))continue;
+        if(country==='IN'&&/[$€£¥]|USD/i.test(shown))continue;
+        if(country==='US'&&/₹|\bRs\b|INR|€|£|¥|CA\$|AU\$/i.test(shown))continue;
+        const baseVal = parsePsMoneyString(shown) ?? rawNumericBase;
         const publicReward = rewards.find(
           (r) => !r.isPlus && typeof r.display_price === 'string' && parsePsMoneyString(r.display_price) !== null
         );
@@ -3425,7 +3427,15 @@ async function resolvePs(q, country, psCfg, regEntry) {
     'Cache-Control': 'no-cache',
   };
 
-  if (regionalProdId) {
+  // New registry pins came from Sony's Full Game records. Try that source first.
+  if(regEntry?.expanded&&regionalProdId){
+    const hit=await fetchPsPriceFromChihiro(q,country,psCfg,regEntry).catch(()=>null);
+    if(hit?.candidate&&hit.candidate.id===regionalProdId){
+      bestProduct=hit.candidate;
+      sourceChannel='sony_chihiro_json';
+    }
+  }
+  if (regionalProdId&&!bestProduct) {
     const directProdUrl = `https://store.playstation.com/${psCfg.locale}/product/${regionalProdId}`;
     try {
       const pRes = await fetch(directProdUrl, { headers: fetchHeaders });
@@ -3442,7 +3452,7 @@ async function resolvePs(q, country, psCfg, regEntry) {
   }
 
   // Channel 2: Sony Chihiro JSON API (with altTitles fallback)
-  if (!bestProduct) {
+  if (!bestProduct&&!(regEntry?.expanded&&regionalProdId)) {
     const chihiroResult = await fetchPsPriceFromChihiro(q, country, psCfg, regEntry).catch(() => ({ candidate: null, status: 0 }));
     lastStatus = chihiroResult.status;
     if (chihiroResult.candidate && matchesPin(regEntry,country,chihiroResult.candidate.id)) {
@@ -3452,7 +3462,7 @@ async function resolvePs(q, country, psCfg, regEntry) {
   }
 
   // Channel 3: Automatic URL-Change Recovery via Concept Page & Search Page
-  if (!bestProduct) {
+  if (!bestProduct&&!(regEntry?.expanded&&regionalProdId)) {
     const candidateUrls = [];
     if (regEntry?.psConceptId) {
       candidateUrls.push(`https://store.playstation.com/${psCfg.locale}/concept/${regEntry.psConceptId}`);
@@ -3557,27 +3567,42 @@ async function resolvePs(q, country, psCfg, regEntry) {
   return payload;
 }
 
-// Keep PlayStation's extended directory off the critical path.
-const psRound=new Map(),expandedPS=VERIFIED_PRODUCT_REGISTRY.filter(e=>e.expanded&&e.stores.includes('ps'));
-function psExpansion(country){
- const state=psRound.get(country)||{next:0,offset:0,prices:new Map()};
- psRound.set(country,state);
- const now=Date.now();
- if(state.next<=now&&!state.busy&&expandedPS.length){
-  state.next=now+180000;
-  const batch=Array.from({length:Math.min(12,expandedPS.length)},(_,i)=>expandedPS[(state.offset+i)%expandedPS.length]);
-  state.offset=(state.offset+batch.length)%expandedPS.length;
-  state.busy=(async()=>{
-   for(let i=0;i<batch.length;i+=3)await Promise.allSettled(batch.slice(i,i+3).map(async g=>{
-    const offer=await resolveSinglePsGame(g.title,country,PS_LOCALE_MAP[country],g);
-    if(offer?.verified&&offer.price>0)state.prices.set(g.slug,offer);
-   }));
-  })().finally(()=>{state.busy=null});
- }
- const result={};
- for(const [slug,o] of state.prices)if(now-Date.parse(o.verifiedAt)<6*3600000)result[slug]=o;
- return result;
+// Refresh all tracked PlayStation titles in bounded groups independently of page requests.
+const psRound=new Map(), psDirectory=VERIFIED_PRODUCT_REGISTRY.filter(e=>e.slug!=='hades-ii'&&(!e.stores||e.stores.includes('ps')));
+let psActive=0;
+const psQueue=[];
+function pumpPs(){
+  while(psQueue.length&&psActive<5){
+    const task=psQueue.shift();psActive++;
+    Promise.resolve().then(task.load).catch(()=>null).then(task.resolve).finally(()=>{psActive--;pumpPs();});
+  }
 }
+function psExpansion(country){
+  const state=psRound.get(country)||{next:0,prices:new Map(),busy:null};
+  psRound.set(country,state);
+  if(!state.busy&&Date.now()>=state.next){
+    state.next=Date.now()+1200000;
+    state.busy=(async()=>{
+      const list=psDirectory.slice().sort((a,b)=>Number(state.prices.has(a.slug))-Number(state.prices.has(b.slug)));
+      for(let i=0;i<list.length;i+=5){
+        await Promise.all(list.slice(i,i+5).map(g=>new Promise(resolve=>{
+          psQueue.push({resolve,load:async()=>{
+            const o=await resolveSinglePsGame(g.title,country,PS_LOCALE_MAP[country],g);
+            if(o?.price>0&&usablePrice(o)&&o.currency===PS_LOCALE_MAP[country].currency&&matchesPin(g,country,o.productId))
+              state.prices.set(g.slug,o);
+          }});
+          pumpPs();
+        })));
+      }
+    })().catch(()=>{}).finally(()=>{state.busy=null;});
+  }
+  const result={};
+  for(const [slug,o] of state.prices){
+    if(usablePrice(o))result[slug]=o;else state.prices.delete(slug);
+  }
+  return result;
+}
+
 async function fetchPsDealsBatch(country = DEFAULT_COUNTRY) {
   const psCfg = PS_LOCALE_MAP[country] || PS_LOCALE_MAP.US;
   const cacheKey = `ps_deals_batch_v8:${country}`;
@@ -3633,33 +3658,6 @@ async function fetchPsDealsBatch(country = DEFAULT_COUNTRY) {
     }
   } catch {}
 
-  const missingPsEntries = VERIFIED_PRODUCT_REGISTRY.filter(e => !e.expanded && (!e.stores || e.stores.includes('ps')) && !bySlug[e.slug]);
-  const CHUNK_SIZE = 8;
-  for (let i = 0; i < missingPsEntries.length; i += CHUNK_SIZE) {
-    const slice = missingPsEntries.slice(i, i + CHUNK_SIZE);
-    await Promise.all(
-      slice.map(async (entry) => {
-        const res = await resolveSinglePsGame(entry.title, country, psCfg, entry).catch(() => null);
-        if (res && res.live && res.verified && typeof res.price === 'number' && res.price > 0) {
-          bySlug[entry.slug] = {
-            productId: res.productId,
-            psPlatformVersion: res.psPlatformVersion || 'PS5',
-            price: res.price,
-            regular: res.regular,
-            cut: res.cut || 0,
-            priceType: res.priceType || (res.cut > 0 ? 'discounted' : 'standard'),
-            subscriptionIncluded: res.subscriptionIncluded || null,
-            currency: res.currency,
-            historyLow: res.historyLow,
-            url: res.url,
-            verified: true,
-            liveDirect: true,
-            verifiedAt: res.verifiedAt,
-          };
-        }
-      })
-    );
-  }
 
   if (Object.keys(bySlug).length > 0) {
     setCached(cacheKey, bySlug, 20 * 60 * 1000);
@@ -3775,14 +3773,97 @@ function source(country,name,load) {
     const time = new Date().toISOString();
     const data = await load().catch(()=>null);
     const result = {data,time};
-    const short = !data || !Object.keys(data).length || (name==='xbox' && data.length<65);
+    const short = !data || !Object.keys(data).length || (name==='steam' && Object.keys(data).length<200);
     setCached(key,result,short ? 60000 : 600000);
     return result;
   });
 }
-function catalogXbox(country) {
-  return source(country,'xbox',()=>getXboxProducts(VERIFIED_PRODUCT_REGISTRY.map(e=>e.xboxBigId).filter(Boolean),country));
+// Publish successful chunks as they finish. A failed chunk never empties other rows.
+const lastVerified=new Map();
+const xboxMarkets=new Map(), xboxIds=[...VERIFIED_BY_XBOX_BIGID.keys()];
+const xboxQueue=[];
+let xboxActive=0, xboxCooldown=0;
+function xboxState(country){
+  if(!xboxMarkets.has(country))xboxMarkets.set(country,{prices:new Map(),next:0,loading:null,errors:0,pending:new Map()});
+  return xboxMarkets.get(country);
 }
+function usablePrice(p,now=Date.now()){
+  const time=Date.parse(p?.verifiedAt);
+  return p?.verified===true && Number.isFinite(time)&&time<=now+60000&&now-time<21600000&&
+    (!p.expiresAt||Date.parse(p.expiresAt)>now);
+}
+function rememberXbox(country,p){
+  if(!p?.isStandaloneBaseGame||!VERIFIED_BY_XBOX_BIGID.has(p.bigId)||p.productId!==p.bigId||
+      p.price?.currency!==PS_LOCALE_MAP[country].currency||!usablePrice(p))return;
+  const prices=xboxState(country).prices,old=prices.get(p.bigId);
+  if(!old||Date.parse(p.verifiedAt)>=Date.parse(old.verifiedAt))prices.set(p.bigId,p);
+}
+function xboxSnapshot(country){
+  const state=xboxState(country);
+  for(const [id,p] of state.prices)if(!usablePrice(p))state.prices.delete(id);
+  return [...state.prices.values()];
+}
+function pumpXbox(){
+  while(xboxActive<4&&xboxQueue.length){
+    const job=xboxQueue.shift();xboxActive++;
+    Promise.resolve().then(job.load).then(job.resolve,job.reject).finally(()=>{xboxActive--;pumpXbox();});
+  }
+}
+function xboxChunk(country,ids,priority){
+  const key='ms14:'+country+':'+[...ids].sort().join(',');
+  return shared(key,()=>new Promise((resolve,reject)=>{
+    const load=async()=>{
+      if(Date.now()<xboxCooldown)return [];
+      try{
+        const found=await getXboxProducts(ids,country);
+        for(const product of found)rememberXbox(country,product);
+        return found;
+      }catch(e){xboxState(country).errors++;return [];}
+    };
+    xboxQueue[priority?'unshift':'push']({load,resolve,reject});pumpXbox();
+  }));
+}
+async function loadXboxIds(country,ids,priority=false){
+  const state=xboxState(country),now=Date.now();
+  const wanted=[...new Set(ids)];
+  const missing=wanted.filter(id=>{
+    const old=state.prices.get(id);
+    return !usablePrice(old,now)||now-Date.parse(old.verifiedAt)>=600000;
+  });
+  const jobs=new Set(),size=priority?8:12;
+  const queue=[];
+  for(const id of missing){
+    const pending=state.pending.get(id);
+    if(pending)jobs.add(pending);else queue.push(id);
+  }
+  for(let i=0;i<queue.length;i+=size){
+    const chunk=queue.slice(i,i+size);
+    const request=xboxChunk(country,chunk,priority).finally(()=>{
+      for(const id of chunk)state.pending.delete(id);
+    });
+    jobs.add(request);
+    for(const id of chunk)state.pending.set(id,request);
+  }
+  const results=(await Promise.all(jobs)).flat().filter(p=>wanted.includes(p.bigId));
+  const products=new Map(results.filter(p=>usablePrice(p)).map(p=>[p.bigId,p]));
+  for(const id of wanted){
+    const p=state.prices.get(id);
+    if(usablePrice(p))products.set(id,p);
+  }
+  return [...products.values()];
+}
+function catalogXbox(country){
+  const state=xboxState(country);
+  if(!state.loading&&Date.now()>=state.next){
+    state.loading=loadXboxIds(country,xboxIds).then(data=>{
+      state.next=Date.now()+(data.length<xboxIds.length*0.92?45000:300000);
+      return {data};
+    }).finally(()=>{state.loading=null;});
+  }
+  const data=xboxSnapshot(country);
+  return data.length||!state.loading?Promise.resolve({data}):state.loading;
+}
+
 app.get('/api/catalog/live-prices', async (req, res) => {
   refreshSteam().catch(()=>{});
   try {
@@ -3792,6 +3873,7 @@ app.get('/api/catalog/live-prices', async (req, res) => {
 
     const epicEntries = VERIFIED_PRODUCT_REGISTRY.filter(e=>!e.stores || e.stores.includes('epic'));
     const nowIso = new Date().toISOString();
+    psExpansion(country);
     const tasks = {
       steam:source(country,'steam',()=>regionalSteamBatch(steamIds,country)),
       xbox:catalogXbox(country),
@@ -3802,16 +3884,18 @@ app.get('/api/catalog/live-prices', async (req, res) => {
     const complete = Promise.all(Object.entries(tasks).map(async ([name,p])=>{results[name]=await p;}));
     let timer;
     try {
-      await Promise.race([complete,new Promise(resolve=>{timer=setTimeout(resolve,1800);})]);
+      await Promise.race([complete,new Promise(resolve=>{timer=setTimeout(resolve,xboxSnapshot(country).length>120?400:1350);})]);
     } finally {clearTimeout(timer);}
     const steam = results.steam;
     const steamJson = steam?.data || {};
-    const xboxProducts = results.xbox?.data || [];
+    const xboxProducts = xboxSnapshot(country);
     const psDealsMap = {...results.ps?.data,...psExpansion(country)};
     const epicBatchMap = results.epic?.data || {};
     const bySteamId=new Map((getCached('epic-offers13:'+country)||[]).filter(x=>x.steamId&&(!x.end||x.end>Date.now())).map(x=>[String(x.steamId),x]));
     const xboxByBigId = new Map(xboxProducts.filter((p) => p.isStandaloneBaseGame && p.price).map((p) => [p.bigId, p]));
     const bySlug = {};
+    const previous=lastVerified.get(country)||new Map();
+    lastVerified.set(country,previous);
 
     for (const entry of VERIFIED_PRODUCT_REGISTRY) {
       const stores = {};
@@ -3883,7 +3967,7 @@ app.get('/api/catalog/live-prices', async (req, res) => {
       }
 
       const cachedEpic = getCached(`epic_price_v8:${country}:${entry.title.toLowerCase()}`);
-      if (cachedEpic && cachedEpic.live && cachedEpic.verified && typeof cachedEpic.price === 'number' && cachedEpic.price >= 0 && (!cachedEpic.expiresAt||Date.parse(cachedEpic.expiresAt)>Date.now())) {
+      if (cachedEpic && usablePrice(cachedEpic) && cachedEpic.live && cachedEpic.verified && typeof cachedEpic.price === 'number' && cachedEpic.price >= 0 && (!cachedEpic.expiresAt||Date.parse(cachedEpic.expiresAt)>Date.now())) {
         stores.epic = {
           productId: cachedEpic.productId || null,
           price: cachedEpic.price,
@@ -3908,6 +3992,14 @@ app.get('/api/catalog/live-prices', async (req, res) => {
          priceType:match.price.amount===0?(match.end?'giveaway':'free_to_play'):match.cut?'discounted':'standard',
          verifiedAt:match.verifiedAt,expiresAt:match.end?new Date(match.end).toISOString():null};
       }
+      const prev=previous.get(entry.slug)||{};
+      for(const key of ['xbox','steam','ps','epic']){
+        const older=prev[key],latest=stores[key];
+        if(usablePrice(older)&&(!usablePrice(latest)||Date.parse(latest.verifiedAt)<Date.parse(older.verifiedAt))){
+          stores[key]=older;
+        }else if(!usablePrice(latest))delete stores[key];
+      }
+      previous.set(entry.slug,stores);
       bySlug[entry.slug] = {
         slug: entry.slug,
         title: entry.title,
@@ -3924,7 +4016,9 @@ app.get('/api/catalog/live-prices', async (req, res) => {
       verifiedAt: nowIso,
       bySlug,
     };
-    payload.pendingStores = Object.keys(tasks).filter(k=>!results[k]);
+    payload.pendingStores = Object.keys(tasks).filter(k=>!results[k]||k==='ps'&&psRound.get(country)?.busy||k==='xbox'&&xboxState(country).loading);
+    payload.coverage=Object.fromEntries(['steam','xbox','ps','epic'].map(k=>[k,Object.values(bySlug).filter(g=>g.stores[k]).length]));
+    res.set('Cache-Control','no-store');
     res.json(payload);
   } catch (err) {
     res.status(500).json({ error: 'Price service unavailable' });
@@ -4032,6 +4126,16 @@ app.delete('/api/alerts', (req, res) => {
 loadConsoleLows().then(() => {
   app.listen(PORT, () => {
     refreshSteam().catch(()=>{});
+    // Warm the two main regions without delaying the health endpoint.
+    for(const [index,country] of [...new Set([DEFAULT_COUNTRY,'US'])].entries()){
+      setTimeout(()=>{
+        if(!PS_LOCALE_MAP[country])return;
+        catalogXbox(country).catch(()=>{});
+        psExpansion(country);
+        if(ITAD_API_KEY)epicWarm(country);
+        source(country,'steam',()=>regionalSteamBatch(VERIFIED_PRODUCT_REGISTRY.map(e=>e.steamAppId).filter(Boolean),country)).catch(()=>{});
+      },index*12000).unref();
+    }
     console.log(`GamePulse Unified Backend (${BUILD_VERSION}) running on http://localhost:${PORT}`);
   });
 });
