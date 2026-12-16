@@ -1,11 +1,12 @@
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
- * Build: v2026.12.16-ps-fix-r5
+ * Build: v2026.12.16-ps-fix-r6
  * ----------------------------------------------------------------
  * Features:
  *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Concept ID, Epic)
  *  2. Strict Standalone Base-Game Verification (Blocks DLCs, Deluxe Kits, Upgrades, Demos)
- *  3. Modern 2026 PlayStation Store Extractor (Concept URL + RSC __next_f + JSON-LD + Legacy Apollo)
+ *  3. 4-Layer PlayStation Store Extractor (Sony Chihiro JSON API + Store Deals Batch Feed
+ *     + Bidirectional RSC __next_f + JSON-LD + Legacy Apollo State)
  *  4. Unified Validation Across Live API Responses, Cache & Historical Low Records
  *  5. Authorized Physical Disc Retailer Allowlist + MSRP Sanity Bounds (Blocks Cashify/Ubuy Outliers)
  *  6. Automatic Historical Low Audit & Quarantine (console_lows_quarantine.json)
@@ -27,10 +28,10 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
-const BUILD_VERSION = 'v2026.12.16-ps-fix-r5';
+const BUILD_VERSION = 'v2026.12.16-ps-fix-r6';
 
 // =====================================================================
-// In-Memory TTL Cache (v5 — purged on restart & validated on read/write)
+// In-Memory TTL Cache (v6 — purged on restart & validated on read/write)
 // =====================================================================
 const apiCache = new Map();
 
@@ -660,7 +661,7 @@ app.get('/api/steam/batch', async (req, res) => {
 
     if (!appids.length) return res.json({ country, prices: {} });
 
-    const cacheKey = `steam_batch_v5:${country}:${appids.sort().join(',')}`;
+    const cacheKey = `steam_batch_v6:${country}:${appids.sort().join(',')}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -709,7 +710,7 @@ app.get('/api/game/:appId', async (req, res) => {
     if (!/^\d+$/.test(appId)) return res.status(400).json({ error: 'Invalid Steam appId' });
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
 
-    const cacheKey = `steam_single_v5:${country}:${appId}`;
+    const cacheKey = `steam_single_v6:${country}:${appId}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -780,7 +781,7 @@ app.get('/api/steam/search', async (req, res) => {
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
     if (!q) return res.status(400).json({ error: 'Missing query parameter q' });
 
-    const cacheKey = `steam_search_v5:${country}:${q.toLowerCase()}`;
+    const cacheKey = `steam_search_v6:${country}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -830,7 +831,7 @@ app.get('/api/epic/price', async (req, res) => {
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
     if (!q) return res.status(400).json({ error: 'Missing query parameter q' });
 
-    const cacheKey = `epic_price_v5:${country}:${q.toLowerCase()}`;
+    const cacheKey = `epic_price_v6:${country}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -1036,7 +1037,7 @@ app.get('/api/xbox/deals', async (req, res) => {
     const count = Math.min(Number(req.query.count) || 20, 40);
     const skip = Number(req.query.skip) || 0;
 
-    const cacheKey = `xbox_deals_v5:${market}:${count}:${skip}`;
+    const cacheKey = `xbox_deals_v6:${market}:${count}:${skip}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -1066,7 +1067,7 @@ app.get('/api/xbox/game/:bigId', async (req, res) => {
     const bigId = String(req.params.bigId || '').toUpperCase();
     const market = (req.query.market || DEFAULT_COUNTRY).toUpperCase();
     const expectedTitle = String(req.query.title || '').trim();
-    const cacheKey = `xbox_game_v5:${bigId}:${market}:${expectedTitle.toLowerCase()}`;
+    const cacheKey = `xbox_game_v6:${bigId}:${market}:${expectedTitle.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -1113,7 +1114,7 @@ app.get('/api/xbox/batch', async (req, res) => {
 
     if (!bigIds.length) return res.json({ market, prices: {} });
 
-    const cacheKey = `xbox_batch_v5:${market}:${bigIds.sort().join(',')}`;
+    const cacheKey = `xbox_batch_v6:${market}:${bigIds.sort().join(',')}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -1154,7 +1155,7 @@ app.get('/api/xbox/search', async (req, res) => {
     const market = (req.query.market || DEFAULT_COUNTRY).toUpperCase();
     if (!q) return res.status(400).json({ error: 'Missing query parameter q' });
 
-    const cacheKey = `xbox_search_v5:${market}:${appId}:${q.toLowerCase()}`;
+    const cacheKey = `xbox_search_v6:${market}:${appId}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -1221,30 +1222,30 @@ app.get('/api/xbox/search', async (req, res) => {
 });
 
 // =====================================================================
-// 4d. REAL-TIME PLAYSTATION STORE PRICE LOOKUP (2026 Multi-Layer Extractor)
-//     1. Uses Verified PlayStation Concept IDs (/concept/{id}) when known
-//     2. Parses Modern Next.js RSC Flight Chunks (self.__next_f.push)
-//     3. Parses Schema.org JSON-LD (<script type="application/ld+json">)
-//     4. Parses Legacy Apollo State (<script id="__NEXT_DATA__">)
-//     5. Handles PS Plus "Included" by reading standalone basePrice when valid
+// 4d. REAL-TIME PLAYSTATION STORE PRICE LOOKUP (4-Layer Verified Pipeline)
+//     1. Sony Official Chihiro JSON Search API (/store/api/chihiro/00_09_000/tumbler)
+//     2. Sony Official Store Deals Category Feed (/category/3f772501-f6f8-49b7-abac-874a88ca4897/1)
+//     3. Bidirectional Next.js RSC Flight Chunks (self.__next_f.push) + JSON-LD + __NEXT_DATA__
+//     4. Strictly blocks Add-Ons/DLCs/Demos/Virtual Currency & checks price bounds
 // =====================================================================
 const PS_LOCALE_MAP = {
-  IN: { locale: 'en-in', currency: 'INR' },
-  US: { locale: 'en-us', currency: 'USD' },
-  GB: { locale: 'en-gb', currency: 'GBP' },
-  DE: { locale: 'de-de', currency: 'EUR' },
-  FR: { locale: 'fr-fr', currency: 'EUR' },
-  CA: { locale: 'en-ca', currency: 'CAD' },
-  AU: { locale: 'en-au', currency: 'AUD' },
-  JP: { locale: 'ja-jp', currency: 'JPY' },
-  BR: { locale: 'pt-br', currency: 'BRL' },
-  SG: { locale: 'en-sg', currency: 'SGD' },
-  AE: { locale: 'en-ae', currency: 'AED' },
+  IN: { locale: 'en-in', currency: 'INR', decimals: 2 },
+  US: { locale: 'en-us', currency: 'USD', decimals: 2 },
+  GB: { locale: 'en-gb', currency: 'GBP', decimals: 2 },
+  DE: { locale: 'de-de', currency: 'EUR', decimals: 2 },
+  FR: { locale: 'fr-fr', currency: 'EUR', decimals: 2 },
+  CA: { locale: 'en-ca', currency: 'CAD', decimals: 2 },
+  AU: { locale: 'en-au', currency: 'AUD', decimals: 2 },
+  JP: { locale: 'ja-jp', currency: 'JPY', decimals: 0 },
+  BR: { locale: 'pt-br', currency: 'BRL', decimals: 2 },
+  SG: { locale: 'en-sg', currency: 'SGD', decimals: 2 },
+  AE: { locale: 'en-ae', currency: 'AED', decimals: 2 },
 };
 
 const PS_BLOCKED_CLASSIFICATIONS = new Set([
   'ADD_ON',
   'ADD-ON',
+  'ADDON',
   'LEVEL',
   'COSTUME',
   'ITEM',
@@ -1267,14 +1268,40 @@ function parsePsMoneyString(str) {
   if (!str) return null;
   const s = String(str).trim();
   if (/^free$/i.test(s) || /^gratuit/i.test(s)) return 0;
-  // Ignore PS Plus subscription labels ("Included", "Subscribe", "Dahil")
   if (/included|subscribe|trial|announced|wishlist/i.test(s)) return null;
   const num = Number(s.replace(/[^0-9.]/g, ''));
   return Number.isFinite(num) && num >= 0 ? num : null;
 }
 
-function extractPsCandidatesFromHtml(html, q, psCfg, regEntry, sourceUrl) {
+function extractPsCandidatesFromHtml(html, expectedTitle, psCfg, regEntry, sourceUrl) {
   const candidates = [];
+
+  function considerCandidate(cand) {
+    if (!cand || !cand.name || typeof cand.priceVal !== 'number') return;
+    const classification = String(cand.classification || '').toUpperCase().replace(/\s+/g, '_');
+    if (classification && PS_BLOCKED_CLASSIFICATIONS.has(classification)) return;
+
+    const titleCheck = classifyBaseGameTitleMatch(cand.name, expectedTitle || '');
+    if (!titleCheck.ok || (expectedTitle && titleCheck.score < 70)) return;
+
+    const targetReg = regEntry || findVerifiedRegistryEntry({ title: cand.name });
+    if (!validatePriceBounds(cand.priceVal, psCfg.currency, targetReg).ok) return;
+
+    let score = titleCheck.score + (cand.bonusScore || 15);
+    if (classification === 'FULL_GAME' || classification === 'STANDARD_EDITION' || classification === 'GAME') score += 30;
+    else if (classification === 'PREMIUM_EDITION' || classification === 'GAME_BUNDLE') score -= 15;
+
+    candidates.push({
+      id: cand.id || null,
+      name: cand.name,
+      priceVal: cand.priceVal,
+      regularVal: typeof cand.regularVal === 'number' && cand.regularVal >= cand.priceVal ? cand.regularVal : cand.priceVal,
+      classification: classification || 'FULL_GAME',
+      edition: titleCheck.edition,
+      url: cand.id ? `https://store.playstation.com/${psCfg.locale}/product/${cand.id}` : cand.url || sourceUrl,
+      score,
+    });
+  }
 
   // Method A: Legacy __NEXT_DATA__ Apollo State
   const nextDataMatch = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
@@ -1284,49 +1311,27 @@ function extractPsCandidatesFromHtml(html, q, psCfg, regEntry, sourceUrl) {
       const apolloState = nextData?.props?.apolloState || {};
       for (const [k, val] of Object.entries(apolloState)) {
         if (!k.startsWith('Product:') || !val || !val.name) continue;
-        const classification = String(
-          val.storeDisplayClassification || val.localizedStoreDisplayClassification || val.productType || ''
-        )
-          .toUpperCase()
-          .replace(/\s+/g, '_');
-        if (classification && PS_BLOCKED_CLASSIFICATIONS.has(classification)) continue;
-
-        const titleCheck = classifyBaseGameTitleMatch(val.name, q);
-        if (!titleCheck.ok || titleCheck.score < 70) continue;
-
         const priceRef = val.price?.__ref ? apolloState[val.price.__ref] : val.price;
         if (!priceRef) continue;
-
-        // If discountedPrice is "Included" (PS Plus), fall back to standalone basePrice
         const discVal = parsePsMoneyString(priceRef.discountedPrice);
         const baseVal = parsePsMoneyString(priceRef.basePrice);
         const priceVal = discVal !== null ? discVal : baseVal;
-        const regularVal = baseVal !== null ? baseVal : priceVal;
         if (priceVal === null) continue;
-
-        if (!validatePriceBounds(priceVal, psCfg.currency, regEntry).ok) continue;
-
-        let score = titleCheck.score + 20;
-        if (classification === 'FULL_GAME' || classification === 'STANDARD_EDITION') score += 30;
-        else if (classification === 'PREMIUM_EDITION' || classification === 'GAME_BUNDLE') score -= 15;
-
-        candidates.push({
+        considerCandidate({
           id: val.id || null,
           name: val.name,
           priceVal,
-          regularVal,
-          classification: classification || 'FULL_GAME',
-          edition: titleCheck.edition,
-          url: val.id ? `https://store.playstation.com/${psCfg.locale}/product/${val.id}` : sourceUrl,
-          score,
+          regularVal: baseVal !== null ? baseVal : priceVal,
+          classification: val.storeDisplayClassification || val.localizedStoreDisplayClassification || val.productType || '',
+          bonusScore: 20,
         });
       }
     } catch {
-      // Fall through to RSC & JSON-LD parsers
+      // Continue to RSC & JSON-LD
     }
   }
 
-  // Method B: Modern 2026 Next.js App Router RSC Flight Chunks (self.__next_f.push)
+  // Method B: Modern 2026 Next.js App Router RSC Flight Chunks (Bidirectional Window Search)
   const flightChunks = [];
   const flightRegex = /self\.__next_f\.push\(\[\s*\d+\s*,\s*("(?:[^"\\]|\\.)*")\s*\]\)/g;
   let fMatch;
@@ -1339,50 +1344,80 @@ function extractPsCandidatesFromHtml(html, q, psCfg, regEntry, sourceUrl) {
   }
   const flightBlob = flightChunks.join('\n') || html;
 
-  // Match structured product price objects inside RSC stream
-  const rscPriceRegex = /"name"\s*:\s*"([^"\\]{2,140})"[\s\S]{0,900}?"basePrice"\s*:\s*"([^"\\]{1,40})"[\s\S]{0,400}?"discountedPrice"\s*:\s*"([^"\\]{1,40})"/g;
-  let rMatch;
-  while ((rMatch = rscPriceRegex.exec(flightBlob)) !== null) {
-    const prodName = rMatch[1];
-    const baseStr = rMatch[2];
-    const discStr = rMatch[3];
-    const windowSlice = flightBlob.slice(Math.max(0, rMatch.index - 400), Math.min(flightBlob.length, rMatch.index + 1400));
-
-    const classMatch = windowSlice.match(/"storeDisplayClassification"\s*:\s*"([A-Z0-9_-]+)"/i);
-    const classification = classMatch ? classMatch[1].toUpperCase().replace(/\s+/g, '_') : '';
-    if (classification && PS_BLOCKED_CLASSIFICATIONS.has(classification)) continue;
-
-    const titleCheck = classifyBaseGameTitleMatch(prodName, q);
-    if (!titleCheck.ok || titleCheck.score < 70) continue;
-
+  // Match any basePrice / discountedPrice pair regardless of whether "name" appears before or after!
+  const pricePairRegex = /"basePrice"\s*:\s*"([^"\\]{1,40})"[\s\S]{0,350}?"discountedPrice"\s*:\s*"([^"\\]{1,40})"/g;
+  let pMatch;
+  while ((pMatch = pricePairRegex.exec(flightBlob)) !== null) {
+    const baseStr = pMatch[1];
+    const discStr = pMatch[2];
     const discVal = parsePsMoneyString(discStr);
     const baseVal = parsePsMoneyString(baseStr);
     const priceVal = discVal !== null ? discVal : baseVal;
-    const regularVal = baseVal !== null ? baseVal : priceVal;
     if (priceVal === null) continue;
 
-    if (!validatePriceBounds(priceVal, psCfg.currency, regEntry).ok) continue;
+    const beforeSlice = flightBlob.slice(Math.max(0, pMatch.index - 1600), pMatch.index);
+    const afterSlice = flightBlob.slice(pMatch.index, Math.min(flightBlob.length, pMatch.index + 1600));
+    const fullWindow = beforeSlice + afterSlice;
 
-    const idMatch = windowSlice.match(/"(?:productId|id)"\s*:\s*"([A-Z0-9]{6}-[A-Z0-9_]{9,25}-[A-Z0-9_]{4,30})"/);
+    const classMatch = fullWindow.match(/"storeDisplayClassification"\s*:\s*"([A-Z0-9_-]+)"/i);
+    const classification = classMatch ? classMatch[1] : '';
+
+    const idMatch = fullWindow.match(/"(?:productId|id)"\s*:\s*"([A-Z0-9]{6}-[A-Z0-9_]{9,25}-[A-Z0-9_]{4,30})"/);
     const prodId = idMatch ? idMatch[1] : null;
 
-    let score = titleCheck.score + 15;
-    if (classification === 'FULL_GAME' || classification === 'STANDARD_EDITION') score += 30;
-    else if (classification === 'PREMIUM_EDITION' || classification === 'GAME_BUNDLE') score -= 15;
+    // Collect candidate names closest to this price object (both before and after)
+    const nameMatchesBefore = [...beforeSlice.matchAll(/"name"\s*:\s*"([^"\\]{2,140})"/g)];
+    const nameMatchesAfter = [...afterSlice.matchAll(/"name"\s*:\s*"([^"\\]{2,140})"/g)];
+    const closestBefore = nameMatchesBefore.length ? nameMatchesBefore[nameMatchesBefore.length - 1][1] : null;
+    const closestAfter = nameMatchesAfter.length ? nameMatchesAfter[0][1] : null;
 
-    candidates.push({
-      id: prodId,
-      name: prodName,
-      priceVal,
-      regularVal,
-      classification: classification || 'FULL_GAME',
-      edition: titleCheck.edition,
-      url: prodId ? `https://store.playstation.com/${psCfg.locale}/product/${prodId}` : sourceUrl,
-      score,
-    });
+    for (const candidateName of [closestBefore, closestAfter]) {
+      if (!candidateName) continue;
+      considerCandidate({
+        id: prodId,
+        name: candidateName,
+        priceVal,
+        regularVal: baseVal !== null ? baseVal : priceVal,
+        classification,
+        bonusScore: 18,
+      });
+    }
   }
 
-  // Method C: Schema.org JSON-LD (<script type="application/ld+json">) on Concept / Product pages
+  // Also check numeric basePriceValue / discountedValue in minor units inside RSC stream
+  const numPriceRegex = /"basePriceValue"\s*:\s*(\d+)[\s\S]{0,250}?"discountedValue"\s*:\s*(\d+)/g;
+  let nMatch;
+  while ((nMatch = numPriceRegex.exec(flightBlob)) !== null) {
+    const divisor = psCfg.decimals === 0 ? 1 : 100;
+    const baseVal = Number(nMatch[1]) / divisor;
+    const discVal = Number(nMatch[2]) / divisor;
+    const priceVal = Number.isFinite(discVal) && discVal >= 0 ? discVal : baseVal;
+    if (!Number.isFinite(priceVal) || priceVal < 0) continue;
+
+    const beforeSlice = flightBlob.slice(Math.max(0, nMatch.index - 1600), nMatch.index);
+    const afterSlice = flightBlob.slice(nMatch.index, Math.min(flightBlob.length, nMatch.index + 1600));
+    const fullWindow = beforeSlice + afterSlice;
+
+    const curMatch = fullWindow.match(/"currencyCode"\s*:\s*"([A-Z]{3})"/);
+    if (curMatch && curMatch[1].toUpperCase() !== psCfg.currency) continue;
+
+    const classMatch = fullWindow.match(/"storeDisplayClassification"\s*:\s*"([A-Z0-9_-]+)"/i);
+    const idMatch = fullWindow.match(/"(?:productId|id)"\s*:\s*"([A-Z0-9]{6}-[A-Z0-9_]{9,25}-[A-Z0-9_]{4,30})"/);
+    const nameMatchesBefore = [...beforeSlice.matchAll(/"name"\s*:\s*"([^"\\]{2,140})"/g)];
+    const closestBefore = nameMatchesBefore.length ? nameMatchesBefore[nameMatchesBefore.length - 1][1] : null;
+    if (closestBefore) {
+      considerCandidate({
+        id: idMatch ? idMatch[1] : null,
+        name: closestBefore,
+        priceVal,
+        regularVal: baseVal,
+        classification: classMatch ? classMatch[1] : '',
+        bonusScore: 18,
+      });
+    }
+  }
+
+  // Method C: Schema.org JSON-LD (<script type="application/ld+json">)
   const ldRegex = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/gi;
   let ldMatch;
   while ((ldMatch = ldRegex.exec(html)) !== null) {
@@ -1391,9 +1426,6 @@ function extractPsCandidatesFromHtml(html, q, psCfg, regEntry, sourceUrl) {
       const nodes = Array.isArray(ld) ? ld : ld['@graph'] ? ld['@graph'] : [ld];
       for (const node of nodes) {
         if (!node || !node.name) continue;
-        const titleCheck = classifyBaseGameTitleMatch(node.name, q);
-        if (!titleCheck.ok || titleCheck.score < 70) continue;
-
         const offersList = Array.isArray(node.offers) ? node.offers : node.offers ? [node.offers] : [];
         for (const off of offersList) {
           const rawPrice = off?.price ?? off?.lowPrice;
@@ -1401,17 +1433,14 @@ function extractPsCandidatesFromHtml(html, q, psCfg, regEntry, sourceUrl) {
           if (priceVal === null) continue;
           const offCurrency = String(off?.priceCurrency || psCfg.currency).toUpperCase();
           if (offCurrency !== psCfg.currency) continue;
-          if (!validatePriceBounds(priceVal, psCfg.currency, regEntry).ok) continue;
-
-          candidates.push({
+          considerCandidate({
             id: node.sku || null,
             name: node.name,
             priceVal,
             regularVal: priceVal,
             classification: 'FULL_GAME',
-            edition: titleCheck.edition,
             url: off?.url || node.url || sourceUrl,
-            score: titleCheck.score + 25,
+            bonusScore: 25,
           });
         }
       }
@@ -1421,7 +1450,122 @@ function extractPsCandidatesFromHtml(html, q, psCfg, regEntry, sourceUrl) {
   }
 
   candidates.sort((a, b) => b.score - a.score || a.priceVal - b.priceVal);
-  return candidates[0] || null;
+  return candidates;
+}
+
+async function fetchPsPriceFromChihiro(q, country, psCfg, regEntry) {
+  const chihiroUrl = `https://store.playstation.com/store/api/chihiro/00_09_000/tumbler/${encodeURIComponent(
+    country
+  )}/en/999/${encodeURIComponent(q)}?suggested_size=12&mode=game`;
+  const res = await fetch(chihiroUrl, {
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      Accept: 'application/json',
+    },
+  });
+  if (!res.ok) return { candidate: null, status: res.status };
+  const json = await res.json();
+  const links = Array.isArray(json?.links) ? json.links : [];
+  const candidates = [];
+
+  for (const item of links) {
+    if (!item || !item.name || !item.default_sku) continue;
+    const contentType = String(item.game_contentType || item.top_category || '').toUpperCase().replace(/\s+/g, '_');
+    if (contentType && PS_BLOCKED_CLASSIFICATIONS.has(contentType)) continue;
+
+    const titleCheck = classifyBaseGameTitleMatch(item.name, q);
+    if (!titleCheck.ok || titleCheck.score < 70) continue;
+
+    const sku = item.default_sku;
+    const baseVal = parsePsMoneyString(sku.display_price) ?? (typeof sku.price === 'number' ? sku.price / (psCfg.decimals === 0 ? 1 : 100) : null);
+    if (baseVal === null) continue;
+
+    // Look for public (non-PS Plus exclusive) sale reward
+    const publicReward = (Array.isArray(sku.rewards) ? sku.rewards : []).find(
+      (r) => !r.isPlus && typeof r.display_price === 'string' && parsePsMoneyString(r.display_price) !== null
+    );
+    const priceVal = publicReward ? parsePsMoneyString(publicReward.display_price) : baseVal;
+    if (priceVal === null) continue;
+
+    if (!validatePriceBounds(priceVal, psCfg.currency, regEntry).ok) continue;
+
+    let score = titleCheck.score + 22;
+    if (contentType === 'FULL_GAME' || contentType === 'GAME') score += 25;
+
+    candidates.push({
+      id: item.id || null,
+      name: item.name,
+      priceVal,
+      regularVal: baseVal >= priceVal ? baseVal : priceVal,
+      classification: contentType || 'FULL_GAME',
+      edition: titleCheck.edition,
+      url: item.id ? `https://store.playstation.com/${psCfg.locale}/product/${item.id}` : `https://store.playstation.com/${psCfg.locale}/search/${encodeURIComponent(q)}`,
+      score,
+      sourceChannel: 'sony_chihiro_json',
+    });
+  }
+
+  candidates.sort((a, b) => b.score - a.score || a.priceVal - b.priceVal);
+  return { candidate: candidates[0] || null, status: 200 };
+}
+
+async function fetchPsDealsBatch(country = DEFAULT_COUNTRY) {
+  const psCfg = PS_LOCALE_MAP[country] || PS_LOCALE_MAP.US;
+  const cacheKey = `ps_deals_batch_v6:${country}`;
+  const cached = getCached(cacheKey);
+  if (cached) return cached;
+
+  const dealsUrl = `https://store.playstation.com/${psCfg.locale}/category/3f772501-f6f8-49b7-abac-874a88ca4897/1`;
+  try {
+    const res = await fetch(dealsUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': `${psCfg.locale},en;q=0.9`,
+      },
+    });
+    if (!res.ok) return {};
+    const html = await res.text();
+    const allCandidates = extractPsCandidatesFromHtml(html, '', psCfg, null, dealsUrl);
+    const nowIso = new Date().toISOString();
+    const bySlug = {};
+
+    for (const regEntry of VERIFIED_PRODUCT_REGISTRY) {
+      let bestMatch = null;
+      for (const cand of allCandidates) {
+        const check = classifyBaseGameTitleMatch(cand.name, regEntry.title);
+        if (!check.ok || check.score < 85) continue;
+        if (!validatePriceBounds(cand.priceVal, psCfg.currency, regEntry).ok) continue;
+        if (!bestMatch || check.score > bestMatch.matchScore) {
+          bestMatch = { ...cand, matchScore: check.score };
+        }
+      }
+      if (bestMatch) {
+        const cut =
+          bestMatch.regularVal > bestMatch.priceVal
+            ? Math.round(((bestMatch.regularVal - bestMatch.priceVal) / bestMatch.regularVal) * 100)
+            : 0;
+        bySlug[regEntry.slug] = {
+          productId: bestMatch.id || regEntry.psConceptId || null,
+          price: bestMatch.priceVal,
+          regular: bestMatch.regularVal,
+          cut,
+          currency: psCfg.currency,
+          url: bestMatch.url,
+          verified: true,
+          liveDirect: true,
+          verifiedAt: nowIso,
+        };
+      }
+    }
+
+    if (Object.keys(bySlug).length > 0) {
+      setCached(cacheKey, bySlug, 15 * 60 * 1000);
+    }
+    return bySlug;
+  } catch {
+    return {};
+  }
 }
 
 app.get('/api/ps/price', async (req, res) => {
@@ -1430,7 +1574,7 @@ app.get('/api/ps/price', async (req, res) => {
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
     if (!q) return res.status(400).json({ error: 'Missing query parameter q' });
 
-    const cacheKey = `ps_price_v5:${country}:${q.toLowerCase()}`;
+    const cacheKey = `ps_price_v6:${country}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -1438,33 +1582,48 @@ app.get('/api/ps/price', async (req, res) => {
     const regEntry = findVerifiedRegistryEntry({ title: q });
     const searchUrl = `https://store.playstation.com/${psCfg.locale}/search/${encodeURIComponent(q)}`;
 
-    // Prioritize Verified PlayStation Concept URL when available, then fallback to search URL
-    const candidateUrls = [];
-    if (regEntry?.psConceptId) {
-      candidateUrls.push(`https://store.playstation.com/${psCfg.locale}/concept/${regEntry.psConceptId}`);
-    }
-    candidateUrls.push(searchUrl);
-
-    const fetchHeaders = {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': `${psCfg.locale},en;q=0.9`,
-      'Cache-Control': 'no-cache',
-    };
-
+    // Layer 1: Sony Official Chihiro JSON Search API
     let bestProduct = null;
     let lastStatus = 0;
+    let sourceChannel = 'none';
 
-    for (const targetUrl of candidateUrls) {
-      try {
-        const psRes = await fetch(targetUrl, { headers: fetchHeaders });
-        lastStatus = psRes.status;
-        if (!psRes.ok) continue;
-        const html = await psRes.text();
-        bestProduct = extractPsCandidatesFromHtml(html, q, psCfg, regEntry, targetUrl);
-        if (bestProduct) break;
-      } catch {
-        // Try next candidate URL
+    const chihiroResult = await fetchPsPriceFromChihiro(q, country, psCfg, regEntry).catch(() => ({ candidate: null, status: 0 }));
+    lastStatus = chihiroResult.status;
+    if (chihiroResult.candidate) {
+      bestProduct = chihiroResult.candidate;
+      sourceChannel = chihiroResult.candidate.sourceChannel;
+    }
+
+    // Layer 2 & 3: Verified PlayStation Concept Page + Store Search HTML (RSC + JSON-LD + Apollo)
+    if (!bestProduct) {
+      const candidateUrls = [];
+      if (regEntry?.psConceptId) {
+        candidateUrls.push(`https://store.playstation.com/${psCfg.locale}/concept/${regEntry.psConceptId}`);
+      }
+      candidateUrls.push(searchUrl);
+
+      const fetchHeaders = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': `${psCfg.locale},en;q=0.9`,
+        'Cache-Control': 'no-cache',
+      };
+
+      for (const targetUrl of candidateUrls) {
+        try {
+          const psRes = await fetch(targetUrl, { headers: fetchHeaders });
+          lastStatus = psRes.status;
+          if (!psRes.ok) continue;
+          const html = await psRes.text();
+          const cands = extractPsCandidatesFromHtml(html, q, psCfg, regEntry, targetUrl);
+          if (cands.length) {
+            bestProduct = cands[0];
+            sourceChannel = targetUrl.includes('/concept/') ? 'ps_concept_html' : 'ps_search_html';
+            break;
+          }
+        } catch {
+          // Try next URL
+        }
       }
     }
 
@@ -1474,7 +1633,7 @@ app.get('/api/ps/price', async (req, res) => {
         verified: false,
         priceStatus: 'unavailable',
         country,
-        url: candidateUrls[0],
+        url: regEntry?.psConceptId ? `https://store.playstation.com/${psCfg.locale}/concept/${regEntry.psConceptId}` : searchUrl,
         rejectedReason: lastStatus === 403 ? 'ps_akamai_waf_blocked_403' : `ps_no_verified_price_payload_http_${lastStatus || 0}`,
       });
     }
@@ -1503,6 +1662,7 @@ app.get('/api/ps/price', async (req, res) => {
       verified: true,
       priceStatus: 'live',
       isStandaloneBaseGame: true,
+      sourceChannel,
       productId: bestProduct.id || regEntry?.psConceptId || null,
       classification: bestProduct.classification,
       edition: bestProduct.edition,
@@ -1658,7 +1818,7 @@ app.get('/api/physical/prices', async (req, res) => {
       });
     }
 
-    const cacheKey = `physical_v5:${country}:${q.toLowerCase()}`;
+    const cacheKey = `physical_v6:${country}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -1758,13 +1918,13 @@ app.get('/api/physical/prices', async (req, res) => {
 });
 
 // =====================================================================
-// 5a. UNIFIED CATALOG LIVE PRICES ENDPOINT (Used by Homepage, SEO Pages & Popups)
+// 5a. UNIFIED CATALOG LIVE PRICES ENDPOINT (Steam + Xbox + PlayStation Batch)
 //     GET /api/catalog/live-prices?country=IN
 // =====================================================================
 app.get('/api/catalog/live-prices', async (req, res) => {
   try {
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
-    const cacheKey = `catalog_live_v5:${country}`;
+    const cacheKey = `catalog_live_v6:${country}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -1772,11 +1932,12 @@ app.get('/api/catalog/live-prices', async (req, res) => {
     const xboxIds = VERIFIED_PRODUCT_REGISTRY.map((e) => e.xboxBigId).filter(Boolean);
     const nowIso = new Date().toISOString();
 
-    const [steamJson, xboxProducts] = await Promise.all([
+    const [steamJson, xboxProducts, psDealsMap] = await Promise.all([
       fetch(`https://store.steampowered.com/api/appdetails?appids=${steamIds.join(',')}&cc=${encodeURIComponent(country)}&filters=price_overview`)
         .then((r) => (r.ok ? r.json() : {}))
         .catch(() => ({})),
       getXboxProducts(xboxIds, country).catch(() => []),
+      fetchPsDealsBatch(country).catch(() => ({})),
     ]);
 
     const xboxByBigId = new Map(xboxProducts.filter((p) => p.isStandaloneBaseGame && p.price).map((p) => [p.bigId, p]));
@@ -1820,8 +1981,7 @@ app.get('/api/catalog/live-prices', async (req, res) => {
         };
       }
 
-      // Attach any recently cached PlayStation Store verified price for this game & country
-      const cachedPs = getCached(`ps_price_v5:${country}:${entry.title.toLowerCase()}`);
+      const cachedPs = getCached(`ps_price_v6:${country}:${entry.title.toLowerCase()}`);
       if (cachedPs && cachedPs.live && cachedPs.verified && typeof cachedPs.price === 'number') {
         stores.ps = {
           productId: cachedPs.productId || entry.psConceptId || null,
@@ -1835,6 +1995,8 @@ app.get('/api/catalog/live-prices', async (req, res) => {
           liveDirect: true,
           verifiedAt: cachedPs.verifiedAt || nowIso,
         };
+      } else if (psDealsMap[entry.slug]) {
+        stores.ps = psDealsMap[entry.slug];
       }
 
       bySlug[entry.slug] = {
