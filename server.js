@@ -1,6 +1,6 @@
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
- * Build: v2026.12.16-tabs-r12
+ * Build: v2026.12.16-epic-r13
  * ----------------------------------------------------------------
  * Features:
  *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Concept ID & Regional Product IDs)
@@ -65,7 +65,7 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
-const BUILD_VERSION = 'v2026.12.16-tabs-r12';
+const BUILD_VERSION = 'v2026.12.16-epic-r13';
 
 // =====================================================================
 // In-Memory TTL Cache (v8 — purged on restart & validated on read/write)
@@ -1678,6 +1678,7 @@ app.get('/api/health', (req, res) => {
     defaultCountry: DEFAULT_COUNTRY,
     steamConfigured:Boolean(STEAM_API_KEY),
     steam: steamStatus(),
+    epic:{seedGames:epicSeeds.length,regionalPrices:getCached('epic-offers13:'+DEFAULT_COUNTRY)?.length||0},
     itadConfigured: Boolean(ITAD_API_KEY),
     physicalLiveConfigured: Boolean(SERPAPI_KEY),
     verifiedRegistryCount: VERIFIED_PRODUCT_REGISTRY.length,
@@ -1856,12 +1857,590 @@ app.get('/api/steam/search', async (req, res) => {
 // =====================================================================
 // 3. REAL-TIME REGIONAL EPIC GAMES PRICING BY TITLE (ITAD v2 - Base Game Verified)
 // =====================================================================
+// Storefront snapshot contains identities and artwork only. Never ship frozen prices.
+const epicSeeds=[
+["REANIMAL", "reanimal", "offer/099a5ae11e914547af1c0cca4c9ffde2/EGS_REANIMAL_TarsierStudios_S1_2560x1440-45748c58deaeb2d45f3712f2baaf542b", "2026-02-13", false],
+["Hello Neighbor", "hello-neighbor", "epic/offer/EGS_DynamicPixels_HelloNeighbor_S7-1360x766-52e8b99d3c35840b10322e9ad0465a08.jpg", "2018-12-08", false],
+["Doki Doki Literature Club Plus!", "doki-doki-literature-club-plus", "salesEvent/salesEvent/EGS_DokiDokiLiteratureClubPlus_TeamSalvato_S1_2560x1440-11bf3498c7d817623a070b9b4ac84288", "2021-06-30", false],
+["Kernel Hearts", "kernel-hearts-809ae2", "spt-assets/62a2cf69f8de41e79b9f2465f9555b67/kernel-hearts-1hnu9.jpg", "2026-09-17", false],
+["Phantom Blade Zero", "phantom-blade-zero-e78a35", "spt-assets/c424b46a7aea429eba3f457097994ae2/phantom-blade-zero-scynm.jpg", "2026-10-29", false],
+["End of Abyss", "end-of-abyss", "spt-assets/c9406209eb9e47bfb5e83420dbecd92d/end-of-abyss-1jdqb.jpg", "2026-10-01", false],
+["Sonic Racing: CrossWorlds", "sonic-racing-crossworlds", "offer/da1c2c6e190147019e4188f24687a17c/EGS_SonicRacingCrossWorlds_SonicTeam_S1_2560x1440-6fa12a0e93ef5d4cb81a806a6fd2fbc0", "2025-09-25", false],
+["CONTROL Resonant", "control-resonant-3568d3", "spt-assets/c24dd5ab6e484bf08eb44c7a98f81fd1/control-resonant-12xm5.jpg", "2026-09-24", false],
+["DAVE THE DIVER", "dave-the-diver-ed092a", "spt-assets/2fcbaa01fc4345c0906ab55f31cbeddb/dave-the-diver-1gi0i.jpg", "2025-06-27", false],
+["Cyberpunk 2077", "cyberpunk-2077", "offer/77f2b98e2cef40c8a7437518bf420e47/EGS_Cyberpunk2077_CDPROJEKTRED_S1_03_2560x1440-359e77d3cd0a40aebf3bbc130d14c5c7", "2020-12-10", false],
+["Crimson Desert Enhanced", "crimson-desert-6d6135", "spt-assets/f9616d900e1048a29ee9ffe9523c1594/crimson-desert-1uh6a.jpg", "2026-03-19", false],
+["EA SPORTS FC™ 27", "fc-27-e149fb", "spt-assets/b8f94281d22b4f40a91d0f19a37d8a8e/fc-27-7yqbu.jpg", "2026-09-24", false],
+["Grand Theft Auto V Enhanced", "grand-theft-auto-v", "offer/b0cd075465c44f87be3b505ac04a2e46/EGS_GrandTheftAutoVEnhanced_RockstarNorth_S1_2560x1440-906d8ae76a91aafc60b1a54c23fab496", "2025-03-04", false],
+["Red Dead Redemption 2", "red-dead-redemption-2", "b30b6d1b4dfd4dcc93b5490be5e094e5/offer/RDR2476298253_Epic_Games_Wishlist_RDR2_2560x1440_V01-2560x1440-2a9ebe1f7ee202102555be202d5632ec.jpg", "2019-11-05", false],
+["Alan Wake 2", "alan-wake-2", "offer/c4763f236d08423eb47b4c3008779c84/EGS_AlanWake2_RemedyEntertainment_S1_2560x1440-ec44404c0b41bc457cb94cd72cf85872", "2023-10-27", false],
+["Marvel’s Spider-Man 2", "marvels-spider-man-2", "offer/b2818b59c0bb420e9647983dfd254931/EGS_Octopus_InsomniacGamesNixxesSoftware_S1_2560x1440-f27da78f484626718d1e22e7d6950ca5", "2025-01-30", false],
+["Marvel's Spider-Man Remastered", "marvels-spider-man-remastered", "offer/4bc43145bb8245a5b5cc9ea262ffbe0e/EGS_MarvelsSpiderManRemastered_InsomniacGamesNixxesSoftware_S1_2560x1440-73702d11161b29a0b7c40a8b489b1808", "2022-08-12", false],
+["Battlefield™ 6", "battlefield-6", "offer/a14a02aa3c8143729605eaf7c93d7501/EGS_Battlefield6_BattlefieldStudios_S1_2560x1440-6a45f8547ef32debb4e18b178809d63a", "2025-10-10", false],
+["Palworld", "palworld-e691bb", "", "", false],
+["Silver Palace", "silver-palace-9c18fb", "", "", false],
+["Genshin Impact", "genshin-impact", "", "", false],
+["You & Me: Level Up - Blood Moon Oath", "you-and-me-level-up-blood-moon-oath-9c55a7", "spt-assets/3b7d3569b3754485936bac00ac99ded7/you-and-me-level-up--blood-moon-oath-1g5zh.jpg", "2026-12-16", true],
+["Crownforge: Legacy of the First Flame", "crownforge-legacy-of-the-first-flame-fb203f", "spt-assets/31252a0127f14a6fb507ebff40cae7ea/crownforge-legacy-of-the-first-flame-c4zir.jpg", "2026-12-14", true],
+["Onyx Mining", "onyx-mining-ff2fa0", "spt-assets/b47897ae768d46a4b004ca8ed833f701/onyx-mining-dfoay.jpg", "2026-12-13", true],
+["Path of Exile 2", "path-of-exile-2", "offer/58a18be6bbba41a0bf52b014bb81d33b/EGS_PathofExile2_GrindingGearGames_S1_2560x1440-c827f718775049aba92d408acd34e276", "2026-12-11", true],
+["Six Kingdoms: Eternal War", "six-kingdoms-eternal-war-ec8482", "spt-assets/e7a778f3a7c34b94ac50893301804462/six-kingdoms-eternal-war-l9tlb.jpg", "2026-12-11", true],
+["Voxmons", "voxmons-a314a8", "spt-assets/fa652b9690fc405892c89367aed8aa49/voxmons-1ckgg.png", "2026-12-11", true],
+["Chroma Clash", "chroma-clash-7ea5e1", "spt-assets/fbac282415d54bb29321bca476597e61/chroma-clash-aut4z.jpg", "2026-12-07", true],
+["Ötüken: Rise of the Steppe", "otuken-rise-of-the-steppe-46f225", "spt-assets/83046ca9c8c64f42853702afc3569f5c/otuken-rise-of-the-steppe-pllch.jpg", "2026-12-06", true],
+["PlanetX", "planetx-4576f5", "spt-assets/479fb2002b3d47beae497c9ac6c273dc/planetx-1e125.jpg", "2026-12-04", true],
+["Petit Planet", "petit-planet-5f821d", "spt-assets/ae150f8b84cc44e392fa96dcbf498a3d/petit-planet-1o4m5.png", "2026-12-04", true],
+["Harvest Land", "harvest-land-3eb467", "spt-assets/d18e917443d4414190725e52eda854c6/harvest-land-5cap6.jpg", "2026-12-03", true],
+["Road Brawl", "road-brawl-e03529", "spt-assets/2ff9cfe3c1ee41fcb8befff659cf2fa9/road-brawl-xlsa7.jpg", "2026-12-03", true],
+["Error Solis", "error-solis-c771fc", "spt-assets/b4a44c2028e84ef7bca8c9d33149e02b/error-solis-2b73n.png", "2026-12-03", true],
+["S'morge", "smorge-35030f", "spt-assets/951e3d7f53334c7eab05cbda2a076d76/smorge-150it.png", "2026-12-02", true],
+["Voices AI Live", "voices-ai-live-49506f", "spt-assets/735bde1158f342e0ae3506673a096b13/voices-ai-live-c8fk.jpg", "2026-12-01", true],
+["Carpet Combat", "carpet-combat-a4b054", "spt-assets/013f6a59db9a413fa9e2cd63d405d4a2/carpet-combat-dgc6e.jpg", "2026-11-30", true],
+["Globulation 2", "globulation-2-fd481f", "spt-assets/351fcbf35fe841a4b28ee7200e24ec30/globulation-2-1fpfh.jpg", "2026-11-30", true],
+["Out For Life: Prologue", "out-for-life-prologue-5d23c5", "spt-assets/5fc9dda70ac94dfd8ba636ada8e041b4/out-for-life-prologue-1m207.png", "2026-11-29", true],
+["Unsolved Case", "unsolved-case-6fee40", "spt-assets/91d5a5f6ea224d09b7caeb5dc03d6365/unsolved-case-1hqdu.png", "2026-11-26", true],
+["DualBeats", "dualbeats-dface7", "spt-assets/c681f036f1c24adcbc0e263096a729ac/dualbeats-1mzyv.png", "2026-11-25", true],
+["Battle of Gods", "battle-of-gods-cbffd3", "spt-assets/80f2b94f39a04be5afa5ece3bd67d63a/battle-of-gods-10umi.jpg", "2026-11-24", true],
+["Mars47: Spaceport", "mars47-spaceport-42af36", "spt-assets/f22aaafaba864b71bcef21acb66639ad/mars47-spaceport-17dud.jpg", "2026-11-24", true],
+["Mebula Legends", "mebula-legends-9511d3", "spt-assets/53348a44bd9a4149be21d44af7606922/mebula-legends-gz8e1.jpg", "2026-11-22", true],
+["Space Expanse", "space-expanse-3a7b4e", "spt-assets/ee41bac6670b413b9d6da3eeab2f6060/space-expanse-9n91c.jpeg", "2026-11-21", true],
+["Musunoa: The Faceless", "musunoa-the-faceless-1e7f10", "spt-assets/9d2f02f103b94d14a747bc00081eeb22/musunoa--the-faceless-obfyu.jpg", "2026-11-20", true],
+["Aces High III", "aces-high-iii-0209f0", "spt-assets/e82227912ddf47d3902607670bbafb0c/aces-high-1qrva.jpg", "2026-11-20", true],
+["Brawl Street", "brawl-street-23ca52", "spt-assets/f5b80b52c8ee4ec295ada3489aaabdd1/brawl-street-1td0n.jpg", "2026-11-19", true],
+["RugDollz World", "rugdollz-c719f4", "spt-assets/b523d15c1da14fcab16601f2bad59074/rugdollz-world-i4r18.jpg", "2026-11-13", true],
+["Curiosity Kills", "curiosity-kills-6434c0", "spt-assets/5a4d7ac89aaf453eaea034d8976d6a84/curiosity-kills-12eqt.jpg", "2026-11-10", true],
+["FatClicker", "fatclicker-d57073", "spt-assets/45d0b8b8056f48d68f0a616ad1b0afa0/fatclicker-1dylp.png", "2026-11-10", true],
+["PInlody Midnight Gold", "pinlody-midnight-gold-0befd9", "spt-assets/9659ffacb4dd49aa8b8a3c53be68a6fc/pinlody-6441j.jpg", "2026-11-10", false],
+["Hoard Road", "hoard-road-6c067c", "spt-assets/76dda3e67e77405dadeda055d484cef3/hoard-road-1ogr6.png", "2026-11-08", true],
+["Poker Master", "pokermaster-f04c20", "spt-assets/f278a40bb3274dc0844744d26ff5ef39/poker-master-1aqao.jpg", "2026-11-06", true],
+["Pushlings", "pushlings-cbba9c", "spt-assets/400afe4e09c84aa5bfb75f61b74ed250/pushlings-3x7sf.png", "2026-11-05", true],
+["Quarantine Zone: Creator Kit", "quarantine-zone-creator-kit-0cb785", "spt-assets/81070d039f5440f395b3a8f445ecc016/quarantine-zone-the-last-check-modkit-1x62f.jpg", "2026-11-05", true],
+["NAVYFIELD: CROSSFIRE", "navyfield-crossfire-09ee15", "spt-assets/0617a0b67ffb4a6f947171d2aed9c5a2/navyfield-crossfire-tj41a.jpg", "2026-11-05", true],
+["Epic Flight Simulator - Slop Edition", "epic-flight-simulator-slop-edition-8095a9", "spt-assets/8bbe52d09f434dc3b17c55f6a42ea941/epic-flight-simulator--slop-edition-1yy5r.jpg", "2026-11-05", true],
+["ECHO//ME", "echo-me-00e3be", "spt-assets/70c0fc9df9394ac6b6436b493959de2d/echo-me-uo3oi.png", "2026-10-31", true],
+["Chess Kingdom", "chess-kingdom-670788", "spt-assets/b15495a7aeb248c0a7d268d7e5058117/chess-kingdom-7f091.jpg", "2026-12-16", false],
+["Toilet 8", "toilet-8-bf7582", "spt-assets/593a479b9dc8436ab7cf41fde27d90dd/toilet-8-10e0e.png", "2026-12-16", false],
+["Pirate Twist", "pirate-twist-e26777", "spt-assets/f1a9dca336e848ed9b847954091d1ffe/pirate-twist-18e9u.jpg", "2026-12-16", false],
+["Shadow Grid", "shadow-grid-9575c3", "spt-assets/77837eb5193f468386d34183450ad9be/shadow-grid-w867q.jpg", "2026-12-16", false],
+["Moto Sim", "moto-sim-8a6644", "spt-assets/268f5ad8875a4807b40dc8929cc50993/moto-sim-1s058.png", "2026-12-16", false],
+["MakeMoney", "makemoney-37e8e4", "spt-assets/35f289004a6149708377ac5056784145/makemoney-1tqst.jpg", "2026-12-15", false],
+["DIRTY COACH", "dirty-coach-d7037a", "spt-assets/20c7e2e1ee3e41c8821ab7d935302ea9/dirty-coach-9y1gh.jpg", "2026-12-15", false],
+["KILLCACHE", "killcache-6fe3b5", "spt-assets/893766780d664ac1bab369a9e3790469/killcache-5eluj.png", "2026-12-15", false],
+["Heartbeat Blind Box 2", "heartbeat-blind-box-2-371610", "spt-assets/c54908ae05104741887948ea97cb48c6/heartbeat-blind-box-2-5sc88.png", "2026-12-15", false],
+["BALLS OF FORTUNE", "balls-of-fortune-db3a52", "spt-assets/5ef44d20fd5849c093fa8df88c84af21/balls-of-fortune-rjd4c.png", "2026-12-14", false],
+["You're Here Again", "youre-here-again-4631ab", "spt-assets/f1c83fda80284c4f96ffd693a2fc5835/youre-here-again-1sfic.png", "2026-12-14", false],
+["Glyph Grave", "glyph-grave-961517", "spt-assets/b3758b684b7544f580f09bf47f57bc63/glyph-grave-159em.png", "2026-12-14", false],
+["Shinogi Chess Club 2: Resistance", "shinogi-chess-club-2-resistance-05a43d", "spt-assets/2db323969fab4cea84155eeb6d65bcca/shinogi-chess-club-2-resistance-o2j6m.jpg", "2026-12-14", false],
+["Gah!", "gah-ba36a0", "spt-assets/195d5b9cc95f4fcc9df792a9429525b6/gah-1ejji.jpg", "2026-12-14", false],
+["Sand of Saros 0", "sand-of-saros-50ce7b", "spt-assets/3916354bd3a5437dacf396b79ce83057/sand-of-saros-0-yy83q.jpg", "2026-12-14", false],
+["BUBBLE FUN", "bubble-fun-48f33e", "spt-assets/18ae533b3079413384c2a7d0ea3d56e1/bubble-fun-mxkhg.jpg", "2026-12-14", false],
+["IslandBar", "islandbar-d9fb44", "spt-assets/fff58dc07a6348319a029780b438a152/islandbar-1dfd4.jpg", "2026-12-14", false],
+["Chronicle of Innsmouth: Mountains of Madness", "chronicle-of-innsmouth-mountains-of-madness-0e2ede", "spt-assets/b6b522d479284e3aab00abb3872865f6/chronicle-of-innsmouth-mountains-of-madness-7gimg.jpg", "2026-12-14", false],
+["Be a CEO", "be-a-ceo-d1415f", "spt-assets/c5837d39db5e4322871cb49b1ed35d1e/be-a-ceo-9t1mu.jpg", "2026-12-13", false],
+["3D Chess Worlds", "3d-chess-worlds-e133bc", "spt-assets/dc00e2c5e38e4cb59aafab42af6c8d1f/3d-chess-worlds-14oxu.jpg", "2026-12-13", false],
+["Backgammon — 2 in 1", "backgammon-2-in-1-fd8904", "spt-assets/15ac25db5f7042e29d97b30c99bdba0c/backgammon--2-in-1-1ayd2.jpg", "2026-12-13", false],
+["VAHARA: Treasure Run", "vahara-treasure-run-1c428e", "spt-assets/5fb6591e64fc4c01af83d2665926dbe5/vahara-treasure-run-15fw0.jpg", "2026-12-12", false],
+["Mallet Knights: The Puck of Destiny", "mallet-knights-the-puck-of-destiny-e9816b", "spt-assets/cd14d2714828487186b36c651c96e221/mallet-knights-the-puck-of-destiny-d5sm0.jpg", "2026-12-12", false],
+["Three Banners of Han", "three-banners-of-han-b6426c", "spt-assets/5529accf4b69473ab0b46e02ba276dd1/three-banners-of-han-147zl.jpg", "2026-12-12", false],
+["Sails & Timber", "sails-and-timber-db9b7b", "spt-assets/b3465a82c1944859ada517538b7f0f9f/rum-and-timber-16ne5.jpg", "2026-12-12", false],
+["Bunny Adventure: Golden Carrot", "bunny-adventure-golden-carrot-4f5c13", "spt-assets/82af67150d8e4bcd9cb4d4eba7544afc/bunny-adventure-golden-carrot-eevzq.jpg", "2026-12-11", false],
+["Mutaconda: Snake Online", "mutaconda-snake-online-3126a2", "spt-assets/70df86f3419541d0aacbd5e6aa7df1d8/mutaconda-snake-online-y1t8x.jpg", "2026-12-11", false],
+["Tidy Bakery", "tidy-bakery-a364d8", "spt-assets/125c98666dd64db98bd162407ac1a186/tidy-bakery-1tqsl.jpg", "2026-12-11", false],
+["Cruise Magnate", "cruise-magnate-5563fd", "spt-assets/6fe2eb85a9f5455ba930cb1b1f6dabbd/cruise-magnate-sdj6k.png", "2026-12-11", false],
+["Freeze! Don't Move!", "freeze-dont-move-159bc4", "spt-assets/46fe6923400d4b9889c628fe297d25df/freeze-dont-move-1p2tr.png", "2026-12-11", false],
+["Beautiful boxing", "beautiful-boxing-96315f", "spt-assets/dfde458926b84947b93afc73bcbcefc6/beautiful-boxing-54z8v.jpg", "2026-12-11", false],
+["Heaven Miner", "heaven-miner-805df3", "spt-assets/57a3008832db4f60b1c714f3213d2963/heaven-miner-ax0nr.png", "2026-12-11", false],
+["Flightopedia: Legacy Wings", "flightopedia-legacy-wings-ed0e93", "spt-assets/f9ae0c89599242a8b4e49b38e266224e/flightopedia-legacy-wings-q4l7m.jpg", "2026-12-10", false],
+["ASTRAVEIL", "astraveil-9b8cca", "spt-assets/c6966635b5ac48debb7076b3dc23d6fc/astraveil-1rwd0.jpg", "2026-12-10", false],
+["The Third Option", "the-third-option-232e30", "spt-assets/2ca0cd8b000741b08501fe3ec597e569/royal-fluxthe-astral-shadow-plague-1jsy1.png", "2026-12-10", false],
+["Pumpdemonium", "pumpdemonium-16b4fc", "spt-assets/66405f19cf6e44f59e46aa6fb4d70b94/pumpdemonium-ucoh7.jpg", "2026-12-10", false],
+["Bannervale", "bannervale-077664", "spt-assets/a13f651145624b3993c6f04078dce8c2/bannervale-1jilp.jpg", "2026-12-10", false],
+["Bendy: Lone Wolf", "bendy-lone-wolf-24dec9", "spt-assets/62706af6e3b44ca987c80d22c7ccb488/bendy-lone-wolf-16yld.jpg", "2026-12-10", false],
+["Winter Resort Simulator 3", "winter-resort-simulator-3-24223c", "spt-assets/a9db59e9965a46b1afc252524ca11fd8/winter-resort-simulator-3-1yyyj.png", "2026-12-10", false],
+["Labyrinth of Everlight", "labyrinth-of-everlight-439ae1", "spt-assets/51c1f0c06ec1453d85de81dd929b2021/labyrinth-of-everlight-1tr0k.jpg", "2026-12-10", false],
+["LANDSHIPS - WW1 Tanks", "landships-ww1-tanks-aa7a4f", "spt-assets/8dcd0141bf564c668b53df2c6ff33c04/landships--ww1-tanks-1mubq.jpg", "2026-12-10", false],
+["Waking Tides", "waking-tides-925d87", "spt-assets/9e41bace55a14adf809c8514738dfb34/waking-tides-6m8sq.jpg", "2026-12-10", false],
+["STAGE TOUR", "stagetour-ac5b2f", "spt-assets/b069674df6ed42758956f2e1d7f6b7e0/stage-tour-xy0ee.jpg", "2026-12-10", false],
+["Deflection Dancer", "deflection-dancer-db1203", "spt-assets/8d07fdfa67c4410a86246f424735c255/deflection-dancer-1h6sm.png", "2026-12-10", false],
+["Crown and Claim", "crown-and-claim-bb51b0", "spt-assets/3df3630f4aca449f91fc8c58be959a5a/crown-and-claim-17boy.jpg", "2026-12-10", false],
+["TOWERBREAK: Ten Floors of Fury", "towerbreak-ten-floors-of-fury-f5217b", "spt-assets/b163b12acc2b4782b50b474e6b2d6d2a/towerbreak-ten-floors-of-fury-yvtxi.jpg", "2026-12-09", false],
+["Wish Upon A Llama", "wish-upon-a-llama-26fa0f", "spt-assets/14d47707eb3d4efcbfa9b9f881f7ed5d/wish-upon-a-llama-1rekb.png", "2026-12-09", false],
+["SAMA Games", "sama-games-c94eea", "spt-assets/046e99d8b4b64b24a75b0d85edcd32cf/sama-games-6br3h.png", "2026-12-09", false],
+["Little Hamlet Hop", "little-hamlet-hop-d76c6a", "spt-assets/df2eb8ae1fec48bd82ef5d0ea349447c/little-hamlet-hop-1swsu.png", "2026-12-09", false],
+["The Blackiron Tithe", "the-blackiron-tithe-f16db5", "spt-assets/89d4f46a5ff34eea95e35aefc8ee8b13/the-blackiron-tithe-1o3rt.jpg", "2026-12-08", false],
+["Drift Quest", "drift-quest-dbf442", "spt-assets/115742ae6b9f439e82c458dfda5aad26/drift-quest-fet7w.jpg", "2026-12-08", false],
+["Don't Fret", "dont-fret-3f0e3d", "spt-assets/3071a8bc8d584015990d686d10c9475f/dont-fret-8ldut.jpg", "2026-12-08", false],
+["Club XV: Rugby Manager", "club-xv-rugby-manager-0e59f4", "spt-assets/3f7276a0ecff415da1279fc845143c81/club-xv-rugby-manager-16pop.jpg", "2026-12-08", false],
+["KNELLBOUND", "knellbound-40ac7a", "spt-assets/96d98e70eb714b0f93dd09bf6ae7e403/knellbound-xcegr.jpg", "2026-12-08", false],
+["Become Blackhole", "become-blackhole-6d7a32", "spt-assets/bf5406fe6cb24726ab5729db1db8ffa8/become-blackhole-mrde5.jpg", "2026-12-08", false],
+["Syncline", "syncline-aae562", "spt-assets/b29cd900fe664d1c9d407bd0bf783f89/syncline-11y9b.png", "2026-12-08", false],
+["Always With You", "always-with-you-c1fcf0", "spt-assets/d1a86eec1bfe4adfb6e6968692af4f2a/always-with-you-10zu0.jpg", "2026-12-08", false],
+["Autobahn Police Simulator 4", "autobahn-police-simulator-4-3c49fe", "spt-assets/90578ecc96b64f37839a44f1e1945229/autobahn-police-simulator-4-txw38.jpg", "2026-12-08", false],
+["Basketball Manager 2027", "basketball-manager-2027-338b68", "spt-assets/d10396f6bdb845039a5930bc6b03fb9d/basketball-manager-2027-vx0pw.jpg", "2026-12-08", false],
+["Super Tank Rumble: Unlimited", "super-tank-rumble-unlimited-8f2e37", "spt-assets/3e6cac36d3374ac2bde05ddb69e78c09/super-tank-rumble-unlimited-cudi1.png", "2026-12-08", false],
+["Secret DAIFUGO", "secretdaifugo-f87ceb", "spt-assets/03f626ac0f2846868796038f7a048287/secretdaifugo-1658w.jpg", "2026-12-08", false],
+["Zombie Brain", "zombie-brain-efa40c", "spt-assets/c82fe59f59d040d59ccead0b7baf1e7a/zombie-brain-cxv7e.jpg", "2026-12-07", false],
+["Escape The Charon", "escape-the-charon-922725", "spt-assets/cadaa53d9870491aaf60283abf458dcd/escape-the-charon-1z0r9.jpg", "2026-12-07", false],
+["LOOP", "loop-262971", "spt-assets/eb145a6f9d5640958398ebb901f3e66f/loop-yj7vd.png", "2026-12-07", false],
+["Dadi Kingdom", "dadi-kingdom-68230a", "spt-assets/74a09dad56114c368d9d3ec32dd09e48/dadi-kingdom-182uy.jpg", "2026-12-07", false],
+["Rhyme Invasion", "rhyme-invasion-8bd521", "spt-assets/c71f5eda7333498499ba82b8aec7f18f/rhyme-invasion-1ccbd.jpg", "2026-12-07", false],
+["No Refunds, Heroes!", "no-refunds-heroes-3417cb", "spt-assets/de326b807e374642adaaca93682a0e35/no-refunds-heroes-d0jkm.png", "2026-12-07", false],
+["Starport Tavern: Texas Hold’em", "starport-tavern-texas-holdem-da5084", "spt-assets/32a7dd76822c472db9aaa7083f6a0253/starport-tavern-texas-holdem-18y7o.jpg", "2026-12-07", false],
+["PROJECT HUNT", "project-hunt-194a7e", "spt-assets/ac28e8300f8941768bb44fe8b1e45224/project-hunt-gkcof.jpg", "2026-12-07", false],
+["Last Keep: Banner of War", "last-keep-banner-of-war-f08f78", "spt-assets/2cf9721a5e6f44d4bb6f4cc62241c900/last-keep-1s1d2.png", "2026-12-06", false],
+["Trader de Cero", "trader-de-cero-b149a0", "spt-assets/9ca54434143b44189202657151b9d90f/trader-de-cero-16b31.jpg", "2026-12-05", false],
+["Backrooms Found Footage", "backrooms-found-footage-0138d2", "spt-assets/ce51b9e032844b30a6bc35ffb26b659c/backrooms-found-footage-wd0nm.jpg", "2026-12-05", false],
+["FemaleKnightSaveWorld", "femaleknightsaveworld-6d37fd", "spt-assets/65a32e5393384a17aba442b5397d744d/femaleknightsaveworld-16mib.png", "2026-12-05", false],
+["Aegis vs. Ankh", "aegis-vs-ankh-4d45d2", "spt-assets/84abd617ed944bf9aa55ada3c267ed57/aegis-vs-ankh-cfyo4.jpg", "2026-12-05", false],
+["Arcade - Dig Dig Defend", "arcade-dig-dig-defend-251108", "spt-assets/f5c4b4d4a2444074927098e10dbafdc7/arcade--dig-dig-defend-m79q1.jpg", "2026-12-04", false],
+["Potus Saves the World", "potus-saves-the-world-5ed916", "spt-assets/3aa6c48c491d497d95ab397ee4df48b1/potus-saves-the-world-1czy1.png", "2026-12-04", false],
+["Tip Club Empire", "tip-club-empire-291beb", "spt-assets/a748e30b60cc4fbaa8dff0f1291463dc/tip-club-empire-mc58t.png", "2026-12-04", false],
+["Wheels Optional", "wheels-optional-0e36c7", "spt-assets/f03a801b4ba043deb4648b1a8372e8a9/wheels-optional-uqbs7.jpg", "2026-12-04", false],
+["DEFY FATE", "defyfate-06558a", "spt-assets/06dfd8b17b3a4150972e7812eb965312/defyfate-1xxpm.jpg", "2026-12-04", false],
+["A Game About Digging A Hole™ Together", "a-game-about-digging-a-hole-2gether-e49f29", "spt-assets/bda72eaea45b46499809363c04b4a84b/a-game-about-digging-a-hole-together-ob2w4.jpg", "2026-12-04", false],
+["Cosplay Memoir2", "cosplay-memoir2-f3706c", "spt-assets/9367914b036846f6b29ce1423fb7e134/cosplay-memoir2-1f8t5.png", "2026-12-04", false],
+["Thudling", "thudling-c49a6d", "spt-assets/78256f0696f341cea0cb436a245d4a95/thudling-lwfpk.jpg", "2026-12-04", false],
+["A Cat for Christmas Eve", "a-cat-for-christmas-eve-f59e0a", "spt-assets/6dd855e8afd2446e99a7281ba5c42a20/a-cat-for-christmas-eve-xjzca.png", "2026-12-04", false],
+["Immortal Hunters", "immortal-hunters-d0b6e4", "spt-assets/d9fe2549b1b5406ca84fdc2999edfad7/immortal-hunters-5zggw.png", "2026-12-04", false],
+["Amazing Slot Survivor", "amazing-slot-survivor-f17682", "spt-assets/b45e45e152d44c4a855ee8338940660b/amazing-slot-survivor-1x9w0.jpg", "2026-12-04", false],
+["Thief: The Dark Project Remastered", "thief-the-dark-project-remastered-a4b0a3", "spt-assets/032f8e2d455741d78c7becf26e072428/thief-the-dark-project-remastered-mbq5s.png", "2026-12-03", false],
+["Vanakan 405 Lite", "vanakan-405-lite-4f8a47", "spt-assets/bb1569a67378497a83e6d310a0a819bc/vanakan-405-lite-1j7lk.png", "2026-12-03", false],
+["American Mafia", "american-mafia-f168bd", "spt-assets/d21063a7f3824eaca4263c5c9f36a85d/american-mafia-jvsg4.jpg", "2026-12-03", false],
+["Crimson Clash", "crimson-clash-7af855", "spt-assets/80fbb448d442404cb8140a021b0f1bda/crimson-clash-n7kck.jpg", "2026-12-03", false],
+["Aeterna Lucis", "aeterna-lucis-778081", "spt-assets/28c6b709595e4c0aa7824864127fc57e/aeterna-lucis-275x8.jpg", "2026-12-03", false],
+["SOMBRAS: negative frames", "sombras-negative-frames-28a02d", "spt-assets/22aa67130b0542fcbffbe3df851a34d6/sombras-negative-frames-1e1zt.png", "2026-12-03", false],
+["Rayman Legends Retold", "rayman-legends-retold", "offer/ce26a4cfb7a446ec9802b0cbba18b47c/s1_2560x1440-978dc48a342c41018efbffac5e7dfffb", "2026-12-03", false],
+["The Last Dwarf", "the-last-dwarf-d55fef", "spt-assets/a11f54c9cfcb49309c71ebef4b9ac51d/the-last-dwarf-byga0.jpg", "2026-12-03", false],
+["Gray Zone Warfare", "gray-zone-warfare-09582f", "spt-assets/320d5d3f30f5495ebae73a8c74bc349d/gray-zone-warfare-1bfwd.jpg", "2026-12-03", false],
+["Christmas Wonderland 17: Collector's Edition", "christmas-wonderland-17-collectors-edition-45c6e1", "spt-assets/e7331cf6cc544db589230070ee03b0c9/christmas-wonderland-17-collectors-edition-1e259.jpg", "2026-12-03", false],
+["Santa Sack Attack", "santa-sack-attack-b0266e", "spt-assets/54ac022dc7b346c9a072025bd3553ae3/santa-sack-attack-563ou.png", "2026-12-03", false],
+["Falling in love with stockings 7", "falling-in-love-with-stockings-7-60a19c", "spt-assets/4a70a2f0271143a58e38f3d90a6f2efb/falling-in-love-with-stockings-7-hqquq.png", "2026-12-03", false],
+["WilderDecks", "wilderdecks-6c4172", "spt-assets/215c76a1944f4de7b755defa6b5c2f57/wilderdecks-ashau.jpg", "2026-12-03", false],
+["JUNGLE OF TITANS", "jungle-of-titans-9241fa", "spt-assets/3d8c4ba80916427f8ec94990c7418b06/jungle-of-titans-1bt4r.jpg", "2026-12-03", false],
+["MERC DROP", "merc-drop-488b3f", "spt-assets/cd0cd4efba8f4d37994303efc072fb87/merc-drop-rpr0o.jpg", "2026-12-02", false],
+["Blind Descent", "blind-descent-b33fa1", "spt-assets/74262459dff34c4293f7cbb006ebeb0d/blind-descent-17afa.jpg", "2026-12-02", false],
+["The Falconeer: Revolution Remaster", "the-falconeer-revolution-remaster-f7c3d7", "spt-assets/4f10a8362cbc4dae8ce5e22990ac0a94/the-falconeer-revolution-remaster-1e0s9.jpg", "2026-12-02", false],
+["Wegis's Infinite War Simulator", "wegiss-infinite-war-simulator-d324f1", "spt-assets/206b5e018a8740a5a7958282790db894/wegiss-infinite-war-simulator-tx78d.jpg", "2026-12-02", false],
+["FIRMWARE", "firmware-29be28", "spt-assets/31d30a598a2647ec86e2fea4de4cf679/firmware-156or.jpg", "2026-12-02", false],
+["Return to Dark Castle", "return-to-dark-castle-f1a67d", "spt-assets/a14983111a9440e5ab7daf9ee547a2b7/return-to-dark-castle-m7x6d.png", "2026-12-01", false],
+["Beyond Dark Castle", "beyond-dark-castle-a18366", "spt-assets/d3f7f2c76ee5462489fbb16833fac009/beyond-dark-castle-1xd3b.png", "2026-12-01", false],
+["Dark Castle", "dark-castle-8fabd5", "spt-assets/4d194d7ad2ab4d19b6eb9e33485585a0/dark-castle-1d3e7.png", "2026-12-01", false],
+["Omertà: Mafia Novel", "omerta-mafia-novel-7729b1", "spt-assets/bdd8c4432251465dbc29050fc4dad1b5/omerta-mafia-novel-usiqz.png", "2026-12-01", false],
+["Neon & Bones", "neon-and-bones-cefcf4", "spt-assets/1c2c1159f7e54ca58ea6ea826a04edc0/neon-and-bones-w3jbn.jpg", "2026-12-01", false],
+["Proyecto Synapse", "proyecto-synapse-72a1fa", "spt-assets/e6cbf3eb251940bb90b57567990bf21d/proyecto-synapse-1ebr3.jpg", "2026-12-01", false],
+["The Ancients", "the-ancients-5be164", "spt-assets/e8cd0c4101bd44cdaf83f3feafe3cf0f/the-ancients-7d2om.jpg", "2026-12-01", false],
+["Star Purr", "star-purr-425ed9", "spt-assets/67d4873bd20b488d8fed0773ce4a1703/star-purr-1lsfe.jpg", "2026-12-01", false],
+["Mestre Do Conhecimento", "mestre-do-conhecimento-67cccc", "spt-assets/d012591889124958a3977170b2ff4423/mestre-do-conhecimento-1qz5y.png", "2026-12-01", false],
+["Hela: of Mice & Magic", "hela-6d220a", "spt-assets/2163d6beaed54368bc352596f5c96072/hela-of-mice-and-magic-yazxm.jpg", "2026-12-01", false],
+["Hard Burn", "hard-burn-c4732d", "spt-assets/975cb7591a6744da8e9390ef46c46091/hard-burn-1nutk.jpg", "2026-12-01", false],
+["DriftTracks - The RC Drift Simulator", "drifttracks-the-smallscale-rc-drift-simulator-539caa", "spt-assets/aab96b3cd6cf4bd48a52d2054345e66c/drifttracks--the-smallscale-rc-drift-simulator-1qbmd.jpg", "2026-12-01", false],
+["Realm Nine", "realm-nine-50db51", "spt-assets/780cea2589c942ddb2af4b7c605b83dd/realm-nine-mrydr.jpg", "2026-12-01", false],
+["Night at the Museum", "night-at-the-museum-f73548", "spt-assets/12cec1a43daa49139775c03d43d68d21/night-at-the-museum-aptox.jpg", "2026-12-01", false],
+["Stay on the white lines", "stay-on-the-white-lines-1c7e2f", "spt-assets/22ec43dac36e41409730ae49570a4478/stay-on-the-white-lines-1477q.png", "2026-12-01", false],
+["CUT THE BANDS", "cut-the-bands-67c84a", "spt-assets/639d6776d3ae4320ac30106c1bc72656/cut-the-bands-18gzb.jpg", "2026-11-30", false],
+["Hail to the Rainbow", "hail-to-the-rainbow-731ea6", "spt-assets/1bce25516a5948eba9bc1d2f381a74fe/hail-to-the-rainbow-pihct.jpg", "2026-11-30", false],
+["Destination: Beyond", "destination-beyond-3edded", "spt-assets/a898f1380bd1493198ed6a2394443aae/destination-beyond-vcrnx.png", "2026-11-30", false],
+["Hamburger Hill", "hamburger-hill-3e6bdf", "spt-assets/897c0bbcdf5d4e1784cbedea6dab7dce/hamburger-hill-1o1vm.jpg", "2026-11-30", false],
+["Patience", "patience-20cb0a", "spt-assets/8789cb3966194e6cae98c5eae742c060/patience-1nxiv.png", "2026-11-30", false],
+["Hometown Wash Simulator", "hometown-wash-simulator-4bfb6f", "spt-assets/20232299a62b470193766531c16775bb/hometown-wash-simulator-c910c.jpg", "2026-11-29", false],
+["Out For Life", "out-for-life-23bb5b", "spt-assets/451712dfc4dd4d9cb983ee1fc89b35bb/out-for-life-kwjgm.png", "2026-11-29", false],
+["Car Sim Online", "car-sim-online-938464", "spt-assets/72a898cdd707453ba0bd95b82090aba9/car-sim-online-1tdlr.png", "2026-11-29", false],
+["Operation Sci-Fi: Forbidden Girls", "operation-scifi-forbidden-girls-f78694", "spt-assets/7727522fdf9841919edcce2330a5e942/operation-scifi-forbidden-girls-u6orc.jpg", "2026-11-29", false],
+["Trimmings", "trimmings-b64105", "spt-assets/4fbdd49d80cf4147b6c358265a4c6158/trimmings-17bx3.png", "2026-11-29", false],
+["Grand Vista Hotel", "grand-vista-hotel-81292c", "spt-assets/e5bfc33dd9d4417c84c142d2f11028ac/grand-vista-hotel-1kju9.png", "2026-11-28", false],
+["ANU: Tablets of Thoth", "anu-tablets-of-thoth-d28810", "spt-assets/9967055beeb64126acb45054b7adacc7/anu-tablets-of-thoth-16dwa.jpg", "2026-11-28", false],
+["Block Apprentice Duels", "block-apprentice-duels-a62674", "spt-assets/9556ae030b32450b83ee6279c6bfba61/block-apprentice-duels-1hsbj.jpg", "2026-11-28", false],
+["Adventure Economics", "adventure-economics-ac1e6c", "spt-assets/8b50f8d03b8f426090b23da7acb8a841/adventure-economics-12fwp.jpg", "2026-11-28", false],
+["Dark Hearts", "dark-hearts-8c1781", "spt-assets/efd76ab65f054384aec2e48df7f9c71c/dark-hearts-16aiz.jpg", "2026-11-28", false],
+["NO TRUE COLOR", "no-true-color-ce28c8", "spt-assets/d10c8ac8eebe436eb0f69a184eb78bc3/no-true-color-mtm2j.jpg", "2026-11-27", false],
+["Mars Clicker", "mars-clicker-8bbcc7", "spt-assets/ebb8abaab8e34a9fbbdea2e618764a1d/mars-clicker-19o33.png", "2026-11-27", false],
+["SLAY THROUGH HELL", "slay-through-hell-d49a16", "spt-assets/a0a2c44264ea4563a62acbd8eae0d7b3/slay-through-hell-maybc.jpg", "2026-11-27", false],
+["Happy Catgirl", "happy-catgirl-d259d1", "spt-assets/208306bb2f074240acf73456a76d8b70/happy-catgirl-1h3ag.png", "2026-11-27", false],
+["CarGT", "cargt-e492fe", "spt-assets/9929b67cfb324ddb914b059bd7db81bf/cargt-83req.png", "2026-11-27", false],
+["Creator Tycoon", "creator-tycoon-ce0750", "spt-assets/3de508c7850d41d094d29373eddafd52/creator-tycoon-18708.jpg", "2026-11-27", false],
+["Mudlands Rally", "mudlands-rally-946d6f", "spt-assets/8b0692ff2c014a1ba21fce78345e3356/mudlands-rally-lfg7a.jpg", "2026-11-26", false],
+["Unboxing the Cryptic Killer", "unboxing-the-cryptic-killer-58ec1f", "spt-assets/171939dc09024873ad2631fffede8aa7/unboxing-the-cryptic-killer-ui2x8.png", "2026-11-26", false],
+["Parallel Experiment", "parallel-experiment-ae459a", "spt-assets/9ac83d0a1ee84fa99fa44063507df5bf/parallel-experiment-kjwut.png", "2026-11-26", false],
+["Clanker Calamity", "clankercalamity-983f6e", "spt-assets/35608c3656fc445b9f5c6224a246b7bc/clankercalamity-1pqnn.jpg", "2026-11-26", false],
+["The Legend of Dark Witch Episode 4", "the-legend-of-dark-witch-episode-4-ca31c1", "spt-assets/fae61bac298b49b78005326d004a47ca/the-legend-of-dark-witch-episode-4-dc4nd.jpg", "2026-11-25", false],
+["Aquatic Store Simulator", "aquatic-store-simulator-5cf3fc", "spt-assets/5b9d3c4b11234785806937621d3b7fdc/aquatic-store-simulator-ucxps.png", "2026-11-25", false],
+["Mountain Surfer Drone Racing Game", "mountain-surfer-drone-racing-game-1d68bb", "spt-assets/242e8002c056467a901f912d76c69574/mountain-surfer-drone-racing-game-rzytx.jpg", "2026-11-25", false],
+["CZO: Ultimate Edition", "czo-ultimate-edition-5b910c", "spt-assets/87f0a0a23aa1463fb84e4130f01a0824/czo-ultimate-edition-12o3n.png", "2026-11-25", false],
+["SANITY’S ECHO: PRISON OF THE MIND", "sanitys-echo-prison-of-the-mind-19c9f1", "spt-assets/8123366df76345cea334a3d27345c8bf/sanitys-echo-prison-of-the-mind-16aof.jpg", "2026-11-24", false],
+["Road Battle- City Streets", "road-battle-6fc4b5", "spt-assets/a01f390e45c64b6393e89820bf145417/road-battle-1sc9k.jpg", "2026-11-24", false],
+["The Lawbreakers Club", "the-lawbreakers-club-f28477", "spt-assets/aae103f8cf17446dadc6d884d984bb0d/the-lawbreakers-club-1segh.png", "2026-11-24", false],
+["Seoul, The Night", "seoul-the-night-5a6f01", "spt-assets/131eb9f0a24044c18c9164a28d205d1c/seoul-the-night-uquv7.png", "2026-11-24", false],
+["KIMON: Eight Demons of the Gate", "kimon-eight-demons-of-the-gate-e443fa", "spt-assets/55f4939d2e884812bb52b859b95d025e/kimon-eight-demons-of-the-gate-jeuxy.jpg", "2026-11-24", false],
+["K-FISHING: Angler Nation", "kfishing-angler-nation-93b6c5", "spt-assets/769be9d82f0c489b8f8cd1d98cbb28a8/kfishing-angler-nation-1v0wg.jpg", "2026-11-23", false],
+["THE RED ACE: Jasta 11", "the-red-ace-jasta-11-b9623b", "spt-assets/41906e0ebec34d03bc897505f0537724/the-red-ace-jasta-11-1t1te.jpg", "2026-11-23", false],
+["Refund Me TD 2", "refund-me-td-2-cada5b", "spt-assets/bcf42f671f694ad1beca79b1b3c0f7ea/refund-me-td-2-1ly7j.jpg", "2026-11-23", false],
+["Mates And Crates", "mates-and-crates-0d6d90", "spt-assets/d5672720abb24b8493fb3b6a33d54658/mates-and-crates-1leb6.jpg", "2026-11-23", false],
+["Neo Light", "neo-light-a96aff", "spt-assets/6eeaff161d5f4e1ebe76c4273927466f/neo-light-1akqt.jpg", "2026-11-23", false],
+["Mantle", "mantle-b9a88b", "spt-assets/b1ab2116c11e4b7ba8d2b1214f93928c/mantle-2qdge.png", "2026-11-23", false],
+["Quizune", "quizune-a04594", "spt-assets/26adc22a41eb44b3b2183a5edf497029/quizune-vkd26.jpg", "2026-11-22", false],
+["Phone Shop Simulator", "phone-shop-simulator-c8a682", "spt-assets/ad6f17c275fb48b3b89588b31c809b02/phone-shop-simulator1-16vj4.png", "2026-11-22", false],
+["Brave Dungeon: The Meaning of Justice", "brave-dungeon-the-meaning-of-justice-531f3e", "spt-assets/9156b10537324a27808b8de78211d996/brave-dungeon-the-meaning-of-justice-u0wsj.jpg", "2026-11-22", false],
+["Fell in love with coser 17", "fell-in-love-with-coser-17-c4ddce", "spt-assets/46c01fa9728d46fd85a70eda82f0e11c/fell-in-love-with-coser-17-u59tq.png", "2026-11-21", false],
+["Wyrmhold", "wyrmhold-03f024", "spt-assets/93a145bfdb5c42aa893feb2c382972d0/wyrmhold-1y4qz.jpg", "2026-11-20", false],
+["Matchnight Football Simulator", "matchnight-football-simulator-c6e1e9", "spt-assets/6de8249d4934403d8868f00325767bc4/matchnight-football-simulator-1wb0z.jpg", "2026-11-20", false],
+["Gamma Seven", "gamma-seven-4e58a1", "spt-assets/b8958872405d48bc96b3a4c0493e771e/gamma-seven-1c19d.jpg", "2026-11-20", false],
+["MiniHero: Wonderbound", "minihero-wonderbound-117e52", "spt-assets/8df8f2cef7a140329c201e458ee88d9f/minihero-wonderbound-13a6d.jpg", "2026-11-20", false],
+["TOO EZ!", "too-ez-f9edd9", "spt-assets/f6c4332a4dab4fbea4117308fa12b46d/too-ez-1tisn.jpg", "2026-11-20", false],
+["Dead Route: Outlaw Trail", "dead-route-outlaw-trail-5b69c2", "spt-assets/978f096dd7bf4237800c4d563d4e6a5f/dead-route-outlaw-trail-1006d.jpg", "2026-11-20", false],
+["Reef Defense", "reef-defense-4d2d35", "spt-assets/7c6b40928bd0462b98b4f9b811d01441/reef-defense-1pbv6.png", "2026-11-20", false],
+["Honeybun Hill", "honeybun-hill-5e7e8c", "spt-assets/703822a0a11047d4b13803389fdf9faa/honeybun-hill-cpex5.png", "2026-11-20", false],
+["T Rex In Backrooms", "t-rex-in-backrooms-bb9e8f", "spt-assets/9d4eb0eb17a74fa0a15db527398ecdf0/t-rex-in-backrooms-1dsqm.jpg", "2026-11-19", false],
+["Strike Warfare : Battle Fury", "strike-warfare-battle-fury-928539", "spt-assets/1628098d969e436fbc4ab8caef5a3586/strike-warfare--battle-fury-m3r3f.jpg", "2026-11-19", false],
+["Sci-Fi Space Battle", "scifi-space-battle-dbdf3f", "spt-assets/361eeb0d259a4ca38c1fd963c1ba92d1/scifi-space-battle-1semq.jpg", "2026-11-19", false],
+["Perfect Ninja Painter", "perfect-ninja-painter-6598fa", "spt-assets/9093e151cc284340bdf4aadf1a50c83c/perfect-ninja-painter-1eupx.png", "2026-11-19", false],
+["Flame, Forest & Flood", "flame-forest-flood-67bf65", "spt-assets/9b74aa1116e040768133f06fede103ad/flame-forest-flood-uchzt.jpg", "2026-11-19", false],
+["Gently Packed", "gently-packed-b89dd0", "spt-assets/3d5fdf965077497fa3b5a198e0296d21/gently-packed-1abz3.png", "2026-11-19", false],
+["BeatCloud", "beatcloud-253c22", "spt-assets/a4db63ea532841ccb3afca480b8000fa/beatcloud-cb2bi.png", "2026-11-19", false],
+["Faroda", "faroda-64c557", "spt-assets/eea66d91590e4cf7881b25b31e3b8b63/faroda-ehcje.png", "2026-11-18", false],
+["Space Station Designer", "space-station-designer-2cb664", "spt-assets/1dc0fe7b93464524b3225886979d28e0/space-station-designer-1fw3f.jpg", "2026-11-18", false],
+["Mini Tower Racers", "mini-tower-racers-8116f1", "spt-assets/c093c7458150442fa179bba5cb16dcfe/mini-tower-racers-glna4.png", "2026-11-18", false],
+["101 Circuits", "101-circuits-f6133c", "spt-assets/007ceb90643f4e80aa3bb4d6ad68a561/101-circuits-u93q2.jpg", "2026-11-18", false],
+["Heartbeat Blind Box: Room of Romance", "heartbeat-blind-box-room-of-romance-fef7b6", "spt-assets/bca6988bfffe4dd59cf324fce683b24e/heartbeat-blind-box-room-of-romance-1d4f3.png", "2026-11-18", false],
+["Vice: Magic City Mayhem", "vice-magic-city-mayhem-4ae1ae", "spt-assets/11927aad1a5f46a8847f99fa182ddad0/vice-magic-city-mayhem-b06g6.png", "2026-11-18", false],
+["Eternal Exodus", "eternal-exodus-3e2f8d", "spt-assets/ee7a58a7a5da4756a22d37ee5d430d98/eternal-exodus-1o3co.png", "2026-11-17", false],
+["Unicorn Academy: Island of Magic", "unicorn-academy-island-of-magic-9d955f", "spt-assets/fb13f06edd404ab380888360fa02c4c7/unicorn-academy-island-of-magic-op5so.jpg", "2026-11-17", false],
+["SARUR", "sarur-ca9054", "spt-assets/15aade465e3a411fb0f0bfe36e610e6c/sarur-1i0d4.jpg", "2026-11-17", false],
+["Ember and Tide", "ember-and-tide-2f44ec", "spt-assets/e2f531985e45434cb7fa3ac8de7c07d8/ember-and-tide-3caft.jpg", "2026-11-16", false],
+["The Bibik's Kart", "bibiks_kart-af35ee", "spt-assets/3f653ca8f095416cbd928ebdb1aec31a/bibiks_kart-v0tfl.png", "2026-11-16", false],
+["The Prometheus Saga", "the-prometheus-saga-e93fa2", "spt-assets/70c57a3225d7420a8392a32ec3a8407b/lepopee-du-promethee-1104w.png", "2026-11-16", false],
+["Spirit Crossing", "spirit-crossing-215317", "spt-assets/3084f70601404f87bf66464bc3c41a93/spirit-crossing-1dpkj.png", "2026-11-16", false],
+["Littlelands", "littlelands-7774b6", "spt-assets/283820c938cc4a928a6f81a16fa95fb4/littlelands-k4zal.jpg", "2026-11-16", false],
+["Naïl: Under the Roots", "nail-under-the-roots-e118b5", "spt-assets/e2ff5b99a52c4a3086b18660aedc1c31/nail-under-the-roots-18ini.png", "2026-11-16", false],
+["Flowerbank: Roots to Riches", "flowerbank-roots-to-riches-96d4d6", "spt-assets/f27f7c2a510848bc9e729cad19266746/flowerbank-roots-to-riches-cb3io.jpg", "2026-11-16", false],
+["Duskshore: Coastal Courier", "duskshore-coastal-courier-b84e90", "spt-assets/eb3c89dccdab4db585d963557b4970a7/duskshore--coastal-courier-rru7n.jpg", "2026-11-16", false],
+["OriginArts", "originarts-1eb24b", "spt-assets/64ce6f12ea5a442b8eee35c6043cab58/originarts-z16ls.jpg", "2026-11-16", false],
+["Global Conflict Simulator", "global-conflict-simulator-0cda76", "spt-assets/11114032e9ad4ee5bf117ed5ec0c6207/global-conflict-simulator-qmy4n.jpg", "2026-11-15", false],
+["Xenobiome Command", "xenobiome-command-9e42ee", "spt-assets/d5cf574c959b4d49bd8dc194bf71cb33/xenobiome-command-p2ofi.jpg", "2026-11-15", false],
+["Cats Against Humanity", "cats-against-humanity-df13d2", "spt-assets/7c6419b2ae914d0fbeddaf10f6e9c125/cats-against-humanity-axiqs.jpg", "2026-11-15", false],
+["The Last Camp : Dawn", "the-last-camp-dawn-d9e503", "spt-assets/60d7158c01344181a0987d33dd6d029f/the-last-camp--dawn-1f8dg.jpg", "2026-11-15", false],
+["Conquest Tactics : Realm of Sin", "conquest-tactics-realm-of-sin-26e8eb", "spt-assets/ac44eddde0a24ebc9666d03a1697cbf1/conquest-tactics--realm-of-sin-1fobh.jpg", "2026-11-14", false],
+["Bloop Brigade", "bloop-brigade-5922cd", "spt-assets/3e5787e2a2914384bd4cf9df29194ccc/bloop-brigade-n2h5d.png", "2026-11-14", false],
+["Case Unknown: The Complete Files", "case-unknown-the-complete-files-d68a1c", "spt-assets/69b983aa806b475aa8587b16c5ac684d/case-unknown-the-complete-files-773nx.jpg", "2026-11-14", false],
+["Oilman OPS", "oilmanops-88f2fa", "spt-assets/5fff63722ba94c05a2a5d067c33155c0/oilmanops-15put.png", "2026-11-13", false],
+["Port Solano City: Gangster War", "port-solano-city-gangster-war-db090c", "spt-assets/791ffd3f63f849a08097c8949e2a6a8a/port-solano-city-gangster-war-h49oh.jpg", "2026-11-13", false],
+["Drawbacks: Draw. Guess. Sabotage.", "drawbacks-draw-guess-sabotage-0424c5", "spt-assets/346b462d1a4543ccb91c27588d44fd69/drawbacks-draw-guess-sabotage-6urx7.jpg", "2026-11-13", false],
+["DERELIKT", "derelikt-80b75e", "spt-assets/eb93bb6c78b94da7965f49b4fb1d7054/derelikt-15qms.png", "2026-11-13", false],
+["Simulators with Shotguns", "simulators-with-shotguns-27e0d6", "spt-assets/9c8bed13d286410581791fe4b2a1122b/warhouse-1qi5f.jpg", "2026-11-13", false],
+["Iron Blight", "iron-blight-055b1d", "spt-assets/f6129f68d0d6411e89476d4b4896889c/iron-blight-1ug4o.png", "2026-11-13", false],
+["So Many Cats!", "so-many-cats-fc75d4", "spt-assets/a9b99d7912154c99b317f5b69894c236/so-many-cats-18wqt.jpg", "2026-11-13", false],
+["WW2 Rebuilder", "ww2-rebuilder-00b05d", "spt-assets/207d81d90f1e4846874c9892eb50692e/ww2-rebuilder-1qg9m.png", "2026-11-13", false],
+["Boom and Bust: A Minister's Dilemma", "boom-and-bust-a-ministers-dilemma-f5cfeb", "spt-assets/aea103d41b444a37bd236f9282aa7c59/boom-and-bust-a-ministers-dilemma-14dt2.jpg", "2026-11-12", false],
+["PROCEDURE ZERO", "procedure-zero-4c90bc", "spt-assets/a5e50108156f4e169ca77fc3c7dd881e/procedure-zero-15a5y.jpg", "2026-11-12", false],
+["The Universim", "the-universim-89f2d8", "spt-assets/1e0328bd33924e46ba3edcd40fd7daf1/the-universim-offer-1j7h1.jpg", "2026-11-12", false],
+["Apocalypse Cruise", "apocalypse-cruise-c66283", "spt-assets/9722ce1dbb144cd08810ba94c015e81f/apocalypse-cruise-lmswd.jpg", "2026-11-12", false],
+["Main Sequence", "main-sequence-c0393e", "spt-assets/b57ccc804f8c4ce6b9e9445891127616/main-sequence-1na7f.png", "2026-11-12", false],
+["Ravenspire", "ravenspire-fcadb2", "spt-assets/b7ae44ab71a149f59da749933722d04c/ravenspire-138o8.jpg", "2026-11-12", false],
+["CampingSim", "campingsim-211008", "spt-assets/e27e0fe02e3345868a9d43ed03066226/campingsim-n1gb0.jpg", "2026-11-12", false],
+["Knightica", "knightica-3be45c", "spt-assets/357100ca5613420e98208c5f14585e9d/knightica-1nuxm.png", "2026-11-12", false],
+["Pro Basketball Manager 2027", "pro-basketball-manager-2027-875b40", "spt-assets/46a36ab7ca874c9bbce5ae2a626615f5/pro-basketball-manager-2027-bbven.png", "2026-11-12", false],
+["Fakin It XL", "fakin-it-xl-568932", "spt-assets/ca12008f8de1417daa1adbb4d2a90834/fakin-it-xl-5l3z6.jpg", "2026-11-12", false],
+["Hazard Levels", "hazard-levels-605952", "spt-assets/6d417ebf274b4e88b1cc6ce7a940de14/hazard-levels-850ra.png", "2026-11-12", false],
+["Limit Shoot", "limit-shoot-d3a13a", "spt-assets/6485fafe668a4d0391981cef0eb4e6e2/limit-shoot-nj42f.png", "2026-11-12", false],
+["White Whisper", "white-whisper-cd1c54", "spt-assets/46fc27a8d34142878ee99f5499c61ae2/white-whisper-jbczc.png", "2026-11-11", false],
+["Wall World Strategy", "wall-world-strategy-27e9a3", "spt-assets/30b8f00cf29444208df12f39e2459293/wall-world-strategy-1d208.png", "2026-11-11", false],
+["BLACKOUT", "blackout-f646ef", "spt-assets/ca229ce103e044b3b87bfe6dddd7f757/blackout-mdsnm.jpg", "2026-11-11", false],
+["Eldritch Descent X", "eldritch-descent-x-bae6b8", "spt-assets/b1e9118ae2814bb9a065e8e009173a71/eldritch-descent-x-1bdap.jpg", "2026-11-11", false],
+["Midnight Road", "midnight-road-c148bf", "spt-assets/a791e781459c4a21913984da831d2acf/midnight-road-xxh21.jpg", "2026-11-11", false],
+["Void Reaver", "void-reaver-a0c86a", "spt-assets/d6d2ab0bb9834512aa9afc8038c89ede/void-reaver-5xk8a.png", "2026-11-11", false],
+["Glibber Cup: Beach Volleyball", "glibber-cup-beach-volleyball-78b5b1", "spt-assets/2c191daf883f460596bbf44649ddd56a/glibber-cup-1lukj.jpg", "2026-11-10", false],
+["The Ripe Blood Anthology: This World Is Just for the Two of Us", "the-ripe-blood-anthology-this-world-is-just-for-the-two-of-us-f6adcf", "spt-assets/cbe56b0bf9f24473ac0e843de2ebf550/the-ripe-blood-anthology-this-world-is-just-for-the-two-of-us-ex499.png", "2026-11-10", false],
+["Shrek 2 Remastered", "shrek-2-remastered-f5f6a6", "spt-assets/d79bcf4dd95c44b0ab6af502269a0b4e/shrek-2-remastered-va33v.jpg", "2026-11-10", false],
+["Football Manager 27", "football-manager-27-391032", "spt-assets/be4bec86be564b77a6ce19e7eb807381/football-manager-27-zlod0.jpg", "2026-11-10", false],
+["Hillbilly Racing", "hillbilly-racing-de6812", "spt-assets/73684f26a5df492cb22bcc51ac6e4582/hillbilly-racing-1a42j.png", "2026-11-10", false],
+["A Needle In A Haystack", "needle-in-a-haystack-43a784", "spt-assets/33b1d9dd91e24df89e88327aea36bb61/needle-in-a-haystack-1tktq.jpg", "2026-11-09", false],
+["Furyball: Rogue Revenge", "furyball-rogue-revenge-979a5f", "spt-assets/4574062ba46f47e087d429cd055f1baf/furyball-rogue-revenge-kn50y.jpg", "2026-11-09", false],
+["Cat-Astrophy", "catastrophy-0a35aa", "spt-assets/eba6282e390f48a9ac76792b2e2bedbd/catastrophy-txq66.png", "2026-11-09", false],
+["Avalon: Legacy Edition", "avalon-legacy-edition-52ceab", "spt-assets/2d8a13fc03604e7d944affab8e6654fc/avalon-legacy-edition-1atwn.jpg", "2026-11-09", false],
+["SnowBound", "snowbound-385638", "spt-assets/94d1c259e1fc4277873b04382fe2c5d1/snowbound-kd04p.jpg", "2026-11-09", false],
+["Cinema Theater Tycoon", "cinema-theater-tycoon-c5adf9", "spt-assets/081f735d252d47efabcf1b8ee18e2802/cinema-theater-tycoon-p5azc.png", "2026-11-09", false],
+["Camping Resort Simulator", "camping-resort-simulator-979b70", "spt-assets/f23656ceac3f45b0bf1728b998c5633a/camping-resort-simulator-122j0.jpg", "2026-11-08", false],
+["Physical Yut", "physical-yut-372fd5", "spt-assets/6e350802b2394a94a2c7f855cfca1156/physical-yut-xf5x6.png", "2026-11-08", false],
+["Lizard Lady vs The Aliens", "lizard-lady-vs-the-aliens-722ef4", "spt-assets/e8aa2fa0211f449c8cc3fdb277169f45/lizard-lady-vs-the-aliens-lb36f.png", "2026-11-08", false],
+["Obra Urbana", "obra-urbana-83b83e", "spt-assets/d8568fb4e9ac4da09e12601b68a06580/obra-urbana-1x2k3.png", "2026-11-07", false],
+["Heroes of the Forgotten Land", "heroes-of-the-forgotten-land-d301f7", "spt-assets/9255655e53a74d0b827700f42b3ae12d/heroes-of-the-forgotten-land-1hbd9.jpg", "2026-11-07", false],
+["Skl Survivor", "skl-survivor-cc7ead", "spt-assets/5f277af0b3644110b1c03e2d8f96a41c/skl-survivor-3u07o.png", "2026-11-07", false],
+["The Collector's Legacy", "the-collectors-legacy-20277b", "spt-assets/bf50f4e24c804bd7bea3a934579e301c/the-collectors-legacy-1b8z8.png", "2026-11-06", false],
+["Ravenford: The Last Raven Warden", "ravenford-the-last-raven-warden-0443b4", "spt-assets/7769a68c917c4a8eaeacd3ee2f760af7/ravenford-the-last-raven-warden-1vtqr.jpg", "2026-11-06", false],
+["Corner Convenience Store", "corner_convenience_store-5a0970", "spt-assets/c76bf54e379349f282fee1a8f5210e62/corner_convenience_store-rfgd5.jpg", "2026-11-06", false],
+["KICKDOWN: Highway Traffic Racing", "kickdown-highway-traffic-racing-fc8a87", "spt-assets/1acf187987da4210810ed43a80504e27/kickdown-highway-traffic-racing-nf1zg.jpg", "2026-11-06", false],
+["DPORT Pro Skimboarder", "dport-pro-skimboarder-e99f70", "spt-assets/097adf68ae0e49c88765a1f3be23eb61/dport-pro-skimboarder-krep7.png", "2026-11-06", false],
+["Gecko Gods", "gecko-gods-afabd3", "spt-assets/ca2f9b31c4eb4ba4b9f92b4e1427d803/gecko-gods-1mkad.png", "2026-11-06", false],
+["Zeal", "zeal-bbcba2", "spt-assets/ae4a7664f7a24dbfb6cd2996c644a09c/zeal-1bdo1.png", "2026-11-06", false],
+["Ping Pong Rumble!", "ping-pong-rumble-a9e56c", "spt-assets/c73b4c3c1ebd4990b942d6438bb4df7e/ping-pong-rumble-1mhea.jpg", "2026-11-05", false],
+["Cash is King! Business Simulator", "cash-is-king-business-simulator-a674ab", "spt-assets/105720ce490c4f39bca5b061959fec16/cash-is-king-business-simulator-tu4it.jpg", "2026-11-05", false],
+["Tidy Up The Gun Club", "tidy-up-the-gun-club-070c16", "spt-assets/38093f87e49848f59405512d390fd189/tidy-up-the-gun-club-zncl2.png", "2026-11-05", false],
+["Flotsam", "flotsam-266287", "spt-assets/5c36b876e80d4285b9993947efeeaf2b/flotsam-1yczl.jpg", "2026-11-05", false],
+["Truck World: Australia", "truck-world-australia-3c2185", "spt-assets/9c177ee535e74126a72084aa2dd3c3b7/truck-world-australia-14fli.jpg", "2026-11-05", false],
+["Faraway", "faraway-68fee8", "spt-assets/512e698bc50240ef8aef6a4e95fe29bf/faraway-plwx7.jpg", "2026-11-05", false],
+["Psycho-Sleuth", "psycho-sleuth-d86a1d", "spt-assets/b4e2eeac72dc4f15bb35d6bc1274b2ed/psycho-sleuth-2c7lw.png", "2026-11-05", false],
+["Contractors of Fortune: Deniable Work, 1980 to 2000", "contractors-of-fortune-deniable-work-1980-to-2000-f80bf5", "spt-assets/90d60aee2da041879a2120ff45e847ff/contractors-of-fortune-deniable-work--1980-to-2000-i9xzl.jpg", "2026-11-05", false],
+["Medieval Merge", "medieval-merge-422a83", "spt-assets/51124793fae440928fd82323fe3cd0fa/medieval-merge-18qlh.jpg", "2026-11-05", false],
+["ZephRun", "zephrun-8284a4", "spt-assets/4f5d8fe956614feda1fe335da0d52462/zephrun-ynrqp.png", "2026-11-05", false],
+["Sango Heroes", "sango-heroes-84694a", "spt-assets/7802c8d589e64efcb45e71cc92ef4120/sango-heroes-cactm.jpg", "2026-11-05", false],
+["Red Glare The Reckoning", "red-glare-the-reckoning-b309cc", "spt-assets/58cf580871b74a1cac31c305712676fe/red-glare-the-reckoning-14ube.jpg", "2026-11-04", false],
+["Razor Squadron", "razor-squadron-fdb747", "spt-assets/5c988bb0a82845a48b6d7b3690affac3/razor-squadron--epic-games-store-167m7.jpg", "2026-11-04", false],
+["Football B-side", "football-bside-006d26", "spt-assets/9e36c095af4e46f2a635d63bf206942d/football-bside-imdcs.png", "2026-11-04", false],
+["VOID/BREAKER", "voidbreaker-bcdd11", "spt-assets/e2d900f57c254c9e9bda005b58fac44a/voidbreaker-1o0rr.jpg", "2026-11-04", false],
+["Post-Utopia: Europe2999", "postutopia-europe2999-1e45b0", "spt-assets/c8a0cca85146499a89eb1a2373191e3e/postutopia-europe2999-1rq6q.png", "2026-11-04", false],
+["Tattoo Shop Simulator", "tattoo-shop-simulator-b27112", "spt-assets/287fb44554634e01b998032edec136c0/tattoo-shop-simulator-2q0k4.jpg", "2026-11-04", false],
+["Lost Twins 2", "lost-twins-2-bf7c81", "spt-assets/3f9484be084f4b4e8c45f8f8f7eed992/lost-twins-2-11xq4.png", "2026-11-04", false],
+["Strike Star", "strike-star-520fc2", "spt-assets/2880fb2528254c03bae5be221ac9f8f2/strike-star-1e7ku.jpg", "2026-11-04", false],
+["Warehouse Bots", "warehouse-bots-ad9042", "spt-assets/b77c5328b3284bb291f2b0cd113a72c4/warehouse-bots-ltt92.png", "2026-11-03", false],
+["Deadly Match", "deadly-match-8b6a85", "spt-assets/388c950a58d146ba849ff951ab236188/deadly-match-1yfve.png", "2026-11-03", false],
+["Loftia", "loftia-2b7234", "spt-assets/fefb6f8d353744039875b47cccadacbd/loftia-15mao.jpg", "2026-11-03", false],
+["HELIOBANE", "heliobane-ad6470", "spt-assets/f659d651941846cbb459cd97065fb2c1/heliobane-1hpuz.png", "2026-11-02", false],
+["TonightSky", "tonightsky-565acb", "spt-assets/ad156ba745ac4ab1bbb81db93c7b818f/tonightsky-1plle.png", "2026-11-01", false],
+["European Truck Manager", "european-truck-manager-63d67b", "spt-assets/1eb0a8ffef6e4d4d88cb8470a08cf613/european-truck-manager-p3eim.png", "2026-11-01", false],
+["GuangQi", "guangqi-9b19eb", "spt-assets/d5cb78efe96f41d0983fb0ab43d4e20d/guangqi-1nrxp.png", "2026-11-01", false],
+["Crazy Mini Racers", "crazy-mini-racers-c45c6d", "spt-assets/d2e05780935f4d539715ea1ab551327f/crazy-mini-racers-ayyen.jpg", "2026-11-01", false],
+["Ringwold: The Last Collector", "ringwold-the-last-collector-29fbe9", "spt-assets/c785f9a55b244608b36f84ebf4cab336/ringwold-the-last-collector-1mc4s.png", "2026-11-01", false],
+["LeMrosh in the Lazy Kingdom", "lemrosh-in-the-lazy-kingdom-478809", "spt-assets/4780301b489242fcafd805233e2c782b/lemrosh-in-the-lazy-kingdom-d1yi8.png", "2026-11-01", false],
+["Goblins At The Gates", "goblins-at-the-gates-42ab2e", "spt-assets/5a6ecc4a4a654ff8a8fbef8ec4333955/goblins-at-the-gates-1e67f.jpg", "2026-10-31", false],
+["SCAM", "scam-d9dbbf", "spt-assets/069f22dc13df478dbfc0a782097b6aaf/scam-1217j.jpg", "2026-10-31", false],
+["Ballerspiel", "ballerspiel-d7f196", "spt-assets/bc70ddf73a5c4408b73538da8ef67b26/ballerspiel-11tuc.png", "2026-10-31", false],
+["Crazy Poke Button", "crazy-poke-button-e77d09", "spt-assets/5b2909ce379e4debb9b331c183277e27/crazy-poke-button-4cj8g.png", "2026-10-31", false],
+["ImpossiBot", "impossibot-9cd8b3", "spt-assets/f6adae157d904bb8978298d5d981bfcd/impossibot-3lil4.png", "2026-10-31", false],
+["Agentos", "agentos-73f365", "spt-assets/68ef0010353c4c1385e0883d9be0e03a/agentos-1mj70.png", "2026-10-30", false],
+["Mafia: Blood & Honor", "mafia-blood-and-honor-8974fe", "spt-assets/30caf24b8b784fd9885a82afaaf53fae/mafia-blood-and-honor-ubnla.jpg", "2026-10-30", false],
+["Courtside Idle", "courtside-idle-d68bfb", "spt-assets/59878d75df6d4340badbd6b7c5a49ced/courtside-idle-p563c.png", "2026-10-30", false],
+["Knuckleball: Free Kick Football", "knuckleball-free-kick-football-f9f814", "spt-assets/c8c14c79d41c46b98c43c2c3cce3bf7b/knuckleball-free-kick-football-1siis.jpg", "2026-10-30", false],
+["MoonlightWitch", "moonlightwitch-855d75", "spt-assets/1ca9a0303e0844f6aa0a95b45fd74d8f/moonlightwhich-rsjds.png", "2026-10-30", false],
+["The Golden Caravan", "the-golden-caravan-ff4ca9", "spt-assets/f294302163c946d7a3705e44bf815d96/the-golden-caravan-ttjm2.png", "2026-10-30", false],
+["District Null", "district-null-1d1751", "spt-assets/67d1086681184574ba1bcc2a329cdb0e/district-null-17mtm.jpg", "2026-10-30", false],
+["RC Tandems", "rc-tandems-845b42", "spt-assets/099c71e2312b4eb6bf7c2502e440f4c8/rc-tandems-90dfq.png", "2026-10-30", false],
+["Pocket Warzone", "pocket-warzone-fc69da", "spt-assets/fbe57d96cd9c462689145852b0e0053e/pocket-warzone-g2ibx.jpg", "2026-10-30", false],
+["Good Children Say Grace", "good-children-say-grace-41aaa2", "spt-assets/f303c9c3144b45599d4498a946269e9c/good-children-say-grace-6qv99.png", "2026-10-29", false],
+["Cricket Manager 27", "cricket-manager-27-39767c", "spt-assets/329298e292e4424790020b565a8d6d46/cricket-manager-27-1icbq.png", "2026-10-29", false],
+["Dead Party", "dead-party-faae12", "spt-assets/9d885ee5565240079eac2f7c73a7965f/dead-party-1sod4.jpg", "2026-10-29", false],
+["Terrible Lizards", "terrible-lizards-4527d2", "spt-assets/c43ec8581acb4360889debeddf2f3b82/terrible-lizards-f1g56.jpg", "2026-10-29", false],
+["Marshmallow & CO", "marshmallow-and-co-bea867", "spt-assets/c4483ef925a7454eb66d054162d00c8e/marshmallow-and-co-1asp1.jpg", "2026-10-29", false],
+["As Long As She Forgot", "as-long-as-she-forgot-f71fa7", "spt-assets/222fb7804a3447be891fe98973119de8/as-long-as-she-forgot-16kfa.png", "2026-10-29", false],
+["Anvil Life", "anvil-life-cacfb1", "spt-assets/0849ffc78147498f8278d52f688ddbaf/anvil-life-1ngw7.jpg", "2026-10-29", false],
+["Titanium Court", "titanium-court-b0caa6", "spt-assets/5159b6f76a7047b3acb08dfcb91ce70a/titanium-court-hsxly.jpg", "2026-10-29", false],
+["The Wolf Among Us Remastered", "the-wolf-among-us-remastered-73d444", "spt-assets/ad333c12d5394332a9d679831f2bb7f4/the-wolf-among-us-remastered-11u8c.png", "2026-10-29", false],
+["The Zibbo Show", "the-zibbo-show-cb17fd", "spt-assets/84005615f8e4463a9cd7874e0a936e33/the-zibbo-show-is1eh.jpg", "2026-10-29", false],
+["MXGP 26 - The Official Game", "mxgp-26-ca31d4", "spt-assets/9df52e8b51184513bfe67830e816cd54/mxgp-26--the-official-game-1kt7w.jpg", "2026-10-29", false],
+["The Last Tuesday", "the-last-tuesday-b12a17", "spt-assets/020efb355b9441b1a1c8e9b0ae62e389/the-last-tuesday-1d2my.jpg", "2026-10-28", false],
+["While Shifu's Away: Senior Sister, I've Fallen for You!", "while-shifu-is-away-senior-sister-i-have-fallen-for-you-afaa3c", "spt-assets/3d82b1ce2b934d46ab82cd550085b612/while-shifu-is-away-senior-sister-i-have-fallen-for-you-3h18b.jpg", "2026-10-28", false],
+["Vice Signal", "vice-signal-9f5e5f", "spt-assets/c9b74b4f58a042bd8616ed0802563ca0/vice-signal-w8v2v.jpg", "2026-10-28", false],
+["My Peach blossom luck", "my-peach-blossom-luck-658281", "spt-assets/ffae2a8660cd474bae5428f94c802f8a/my-peach-blossom-luck-1icfd.png", "2026-10-28", false],
+["Broke Wizards", "broke-wizards-42bfa8", "spt-assets/03ce3a8307554cd880e3f9286abab9a2/broke-wizards-n1zhu.png", "2026-10-28", false],
+["ZERO Sievert", "zero-sievert-c1f8d9", "spt-assets/bed5531f51424896aec5d54de3144529/zero-sievert-tw4qu.jpg", "2026-10-28", false],
+["Inearth", "inearth-b859f4", "spt-assets/22a6333be35e451e9f88c793a3967eb8/inearth-1d3k9.png", "2026-10-27", false],
+["Remothered: Red Nun's Legacy", "remothered-red-nuns-legacy-65d7b9", "spt-assets/d20ac4d2ee164290a1dc6592af47fa88/remothered-red-nuns-legacy-1kvul.jpg", "2026-10-27", false],
+["Starlight Garden", "starlight-garden-6522d7", "spt-assets/9bf691ff6f7044e89e3c23fe296b8e05/starlight-garden-17lc3.jpg", "2026-10-27", false],
+["VAMPIR", "vampir-1aa152", "spt-assets/fdef32f1a3fe42c7abc71078dd002bbc/vampir-nctah.jpg", "2026-10-27", false],
+["Abiotic Factor - Mod Editor", "abiotic-factor-mod-editor-3b7438", "spt-assets/e0bd4bf264434636bb8e1dd477ea7788/abiotic-factor-mod-editor-1vhu1.png", "2026-10-26", false],
+["Fangtopia", "fangtopia-7911bb", "spt-assets/7b6803ec52fc4a8a86a439676e8ec5fd/fangtopia-1ado0.jpg", "2026-10-26", false],
+["Color Fear", "color-fear-49bdee", "spt-assets/c3726bcbf6a34767bc1d108348ec095b/color-fear-1wl20.png", "2026-10-26", false],
+["The Cable Guy", "the-cable-guy-8f4e0b", "spt-assets/93395571f98c4b658f639acee6612387/the-cable-guy-b799c.jpg", "2026-10-26", false],
+["Starfarer", "starfarer-19422d", "spt-assets/92814fada31f4c6384ce0cb2aa913666/starfarer-1fnrs.png", "2026-10-25", false],
+["Swordtide: Age of Immortals", "swordtide-age-of-immortals-fc9069", "spt-assets/02468e9d381b4784abf2c879fad4d891/swordtide-age-of-immortals-aev7n.jpg", "2026-10-24", false],
+["Backrooms Realms", "backrooms-realms-d21947", "spt-assets/5117f09145d04931986dc955b70d63f0/backrooms-realms-12xt2.jpg", "2026-10-23", false],
+["Warrior Cats: Clans of the Forest", "warrior-cats-clans-of-the-forest-6e00fa", "spt-assets/b1a76d02b90c48329582a15565900e6c/warrior-cats-clans-of-the-forest-17lw8.png", "2026-10-23", false],
+["Emerald Burst", "emerald-burst-c1a6cc", "spt-assets/8c0fa1aa7c31446c9615bc1eae445b05/emerald-burst-y6s9d.jpg", "2026-10-23", false],
+["Chronicles of Veldoria", "chronicles-of-veldoria-6591be", "spt-assets/e4ad4784169b4cc3bf25579f0d2c54b0/chronicles-of-veldoria-hg0ar.png", "2026-10-23", false],
+["Bohnice - Within the Mind", "bohnice-within-the-mind-6d0726", "spt-assets/ecc0c733aa284797bcb637229d5b5e62/bohnice--within-the-mind-1nood.jpg", "2026-10-23", false],
+["Subway Loop", "subway-loop-531e45", "spt-assets/1e257fbfa5e44de9aaddd5497278c6ff/subway-loop-1qshb.jpg", "2026-10-23", false],
+["AI Digital Human Lab", "ai-digital-human-lab-884f3b", "spt-assets/1694576a00d24a548548f71c1b29426a/ai-digital-human-lab-plu4e.jpg", "2026-10-22", false],
+["Courier of the Dead", "courier-of-the-dead-a4dcd9", "spt-assets/d7fd6e5b2a3d47afb250e5ae7028105e/courier-of-the-dead-tjg6d.png", "2026-10-22", false],
+["Wondering Heart", "wondering-heart-411758", "spt-assets/4b4d027289464943a73640029c3a2423/wondering-heart-1lqha.jpg", "2026-10-22", false],
+["Zero Stress King: Idle Defense", "zero-stress-king-idle-defense-9c4b50", "spt-assets/8551326ca58f4d7ca32ce1c618ec92f5/zero-stress-king-idle-defense-8uj9w.png", "2026-10-22", false],
+["Buster: Carrot Town Chronicles", "buster-carrot-town-chronicles-0ae40d", "spt-assets/ac3ac7148a6a451b863e1c381f9d8e43/buster-carrot-town-chronicles-1vl0n.jpg", "2026-10-22", false],
+["Gold Miner Online: Claw Chaos", "gold-miner-online-claw-chaos-542d05", "spt-assets/4d3afe169e334bfabc62035ea4cc5dbb/gold-miner-online-claw-chaos-17wc8.jpg", "2026-10-22", false],
+["Home - A Unique Horror Adventure", "home-19212a", "spt-assets/46fc0cdb9f164a848e916249a8f68fc7/home-1f6qi.png", "2026-10-22", false],
+["REAL ESTATE Simulator - FROM BUM TO MILLIONAIRE", "real-estate-simulator-from-bum-to-millionaire-b23da7", "spt-assets/a420762443074195b12de3a8033c8bf4/real-estate-simulator--from-bum-to-millionaire-limrj.jpg", "2026-10-22", false],
+["Otherside Tapes: Favela", "otherside-tapes-favela-77bd36", "spt-assets/93061fbe234e41b697a345c266525ca7/otherside-tapes-favela-zlo8b.jpg", "2026-10-22", false],
+["Escape From Cluckov 2", "escape-from-cluckov-2-b5746a", "spt-assets/2bb05cdc9efb443cb09c778af9d6dbf2/keep-her-safe-w90gj.png", "2026-10-22", false],
+["Aftertide: Lost Depth Survival", "aftertide-lost-depth-survival-e9b16b", "spt-assets/8c0e9689fb92479c8e15745919d7b089/aftertide-lost-depth-survival-h396q.jpg", "2026-10-22", false],
+["Wrestle Bounce Online", "wrestle-bounce-online-618ec2", "spt-assets/4a44d04a1d2d4b56baf7b402bc43f3ce/wrestle-bounce-online-15n9y.jpg", "2026-10-21", false],
+["Cozy Grove: Camp Spirit", "cozy-grove-camp-spirit-d2520f", "spt-assets/e1081f654f8443b8a6204ebb7acf068f/cozy-grove-camp-spirit-1wgjo.jpg", "2026-10-21", false],
+["Dimhaven - The Lost Source", "dimhaven-the-lost-source-8f6bb4", "spt-assets/23f8e61232f54513b410eb56f3526d50/dimhaven--the-lost-source-13l0i.png", "2026-10-21", false],
+["Dead Week", "dead-week-09b4c6", "spt-assets/fcfaef3f07f6443987d8619ac3b284fb/dead-week-1jpzd.png", "2026-10-21", false],
+["The Killing Stone", "the-killing-stone-6a1e24", "spt-assets/12fff78293604ea7880b06629f4d4752/the-killing-stone-a0ud0.png", "2026-10-21", false],
+["Hippocratic Chaos", "hippocratic-chaos-86b081", "spt-assets/af783f13f9294496a183647275a477bd/hippocratic-chaos-r9prd.jpg", "2026-10-21", false],
+["CatGirl Survivor Complete Edition", "catgirl-survivor-complete-edition-59b8ab", "spt-assets/34a4646e8b744654b30c1e4a320ad42a/catgirl-survivor-complete-edition-1it48.jpg", "2026-10-21", false],
+["DynaBomber", "dynabomber-741704", "spt-assets/0f2e99b4f63d4b5e829e0b8e2e94c3fd/dynabomber-1gm1i.jpg", "2026-10-21", false],
+["Hauntbound: The Hollow Book", "hauntbound-the-hollow-book-56bd5c", "spt-assets/2b688a2db8764017bd9142e68b14b856/hauntbound-the-hollow-book-m3mbc.png", "2026-10-20", false],
+["Alien Market Simulator", "alien-market-simulator-c98c2b", "spt-assets/3d69f4ec8c6445d5915898d88e8986da/alien-market-simulator-1crut.png", "2026-10-20", false],
+["CANDYLAND: Sweet Survival", "candyland-sweet-survival-97c3b3", "spt-assets/47cb4ca05b1947ffb09dd0c3d680b148/candyland-sweet-survival-1puhm.jpg", "2026-10-20", false],
+["IRON FURY", "iron-fury-2405f3", "spt-assets/0d768eb4463249e3a1dfa4b65d0e1b28/iron-fury-5pm4y.jpg", "2026-10-20", false],
+["Welcome, Whatever You Are", "welcome-whatever-you-are-c2e268", "spt-assets/fe06183affeb4da2be3564d917649a93/welcome-whatever-you-are-1jdxv.jpg", "2026-10-19", false],
+["Stygian Dungeon - Crypts of Chaos", "stygian-dungeon-crypts-of-chaos-37ef68", "spt-assets/31134754b3244ec3a6114c933d04c350/stygian-dungeon--crypts-of-chaos-7wcbp.png", "2026-11-08", false]
+].map(([name,slug,img,date,free])=>({name,slug,image:img?'https://cdn1.epicgames.com/'+img:'',date,free}));
+const epicName=s=>String(s||'').replace(/[™®©]/g,'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+const epicPage=s=>typeof s==='string'&&/^[\w-]+$/.test(s||'')?'https://store.epicgames.com/en-US/p/'+s:'';
+const epicPhoto=s=>/^https:\/\/(?:cdn[0-9]*\.epicgames\.com|cdn[0-9]*\.unrealengine\.com)\//i.test(s||'')?s:'';
+const epicBase=s=>s&&!/\b(demo|trial|DLC|addon|upgrade|deluxe|premium edition|soundtrack|bundle|playtest|season pass|test server|beta)\b/i.test(s);
+let epicPause=0;
+async function epicCached(key,ttl,load){
+ const cached=getCached(key);
+ if(cached)return cached;
+ return shared(key,async()=>{
+   const value=await load();
+   if(value)setCached(key,value,ttl);
+   return value;
+ });
+}
+async function epicGiveaways(country){
+ return epicCached('give13:'+country,180000,async()=>{
+  const r=await fetch('https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions?locale=en-US&country='+country+'&allowCountries='+country);
+  if(!r.ok)throw Error('promotions');
+  const elements=(await r.json()).data.Catalog.searchStore.elements,rows=[];
+  for(const g of elements){
+   if(!g.title||!g.categories?.some(c=>c.path==='games')||g.categories.some(c=>/addons|dlc|demo/i.test(c.path)))continue;
+   const current=g.promotions?.promotionalOffers||[],upcoming=g.promotions?.upcomingPromotionalOffers||[];
+   for(const group of [...current,...upcoming])for(const p of group.promotionalOffers||[]){
+    const start=Date.parse(p.startDate),end=Date.parse(p.endDate),total=g.price?.totalPrice;
+    if(!(start<end&&end>Date.now())||p.discountSetting?.discountPercentage!==0||p.discountSetting.discountType!=='PERCENTAGE')continue;
+    const gift=current.includes(group);
+    if(gift && (start>Date.now()||total?.discountPrice!==0||total.currencyCode!==PS_LOCALE_MAP[country].currency))continue;
+    if(!gift&&start<=Date.now())continue;
+    const slug=g.productSlug||g.offerMappings?.[0]?.pageSlug||g.catalogNs?.mappings?.[0]?.pageSlug;
+    const img=g.keyImages?.find(x=>/wide|landscape/i.test(x.type))||g.keyImages?.[0];
+    rows.push({name:g.title,start,end,gift,upcoming:!gift,image:epicPhoto(img?.url),
+      url:epicPage(slug)||'https://store.epicgames.com/en-US/free-games'});
+   }
+  }
+  return rows;
+ }).catch(()=>null);
+}
+// Only read structured listing records from the public store page, never execute site scripts.
+function epicListings(html){
+ const match=html.match(/streamController\.enqueue\(("(?:[^"\\]|\\.)*")\)/);
+ if(!match)return [];
+ const a=JSON.parse(JSON.parse(match[1]));
+ if(!Array.isArray(a))return [];
+ const field=(obj,key)=>a[obj?.['_'+a.indexOf(key)]];
+ const records=[];
+ for(const obj of a){
+  if(!obj||typeof obj!=='object'||field(obj,'offerType')!=='BASE_GAME'||field(obj,'isSubscription')||field(obj,'isProductBundle'))continue;
+  const name=field(obj,'title'),slug=field(obj,'pageSlug'),c=field(field(obj,'purchase'),'current');
+  if(!epicBase(name)||!epicPage(slug)||field(c,'type')!=='AVAILABLE'||field(c,'offerLifecycleState')!=='RELEASE')continue;
+  const price=field(c,'price'),free=field(price,'type')==='CLAIM'&&field(price,'rawPrice')===0&&!field(c,'discount');
+  const image=epicPhoto(field(field(field(obj,'media'),'offerImageWide'),'url'));
+  records.push({name,slug,image,date:String(field(obj,'releaseDate')||field(obj,'pcReleaseDate')||'').slice(0,10),free});
+ }
+ return records;
+}
+async function epicFresh(){
+ return epicCached('epic-front13',3600000,async()=>{
+  const sets=await Promise.all(['','browse?category=Game&count=42','browse?priceTier=tierFree&category=Game&count=42'].map(async path=>{
+   try{
+    const resp=await fetch('https://store.epicgames.com/en-US/'+path);
+    return resp.ok?epicListings(await resp.text()):[];
+   }catch{return [];}
+  }));
+  return sets.flat();
+ });
+}
+async function epicPost(path,body){
+ if(Date.now()<epicPause||!ITAD_API_KEY)throw Error('pricing paused');
+ const r=await fetch('https://api.isthereanydeal.com/'+path+(path.includes('?')?'&':'?')+'key='+encodeURIComponent(ITAD_API_KEY),
+  {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(r.status===429)epicPause=Date.now()+Math.max(60000,(Number(r.headers.get('retry-after'))||300)*1000);
+ if(!r.ok)throw Error('pricing unavailable');
+ return r.json();
+}
+async function epicMatches(){
+ await Promise.race([refreshSteam().catch(()=>{}),new Promise(r=>setTimeout(r,1800))]);
+ const titles=[...new Map([...epicSeeds,...(getCached('epic-front13')||[])].map(g=>[g.slug,g])).values()];
+ const byName=new Map(titles.map(g=>[epicName(g.name),g]));
+ const steam=steamList('all').filter(g=>epicBase(g.name)&&/^\d+$/.test(g.id));
+ const matches=new Map();
+ for(const [pool,viaSteam] of [[steam,true],[titles,false]]){
+  for(let i=0;i<pool.length;i+=180){
+   const part=pool.slice(i,i+180),ids=part.map(g=>viaSteam?'app/'+g.id:g.name);
+   const dict=await epicPost(viaSteam?'lookup/id/shop/61/v1':'lookup/id/title/v1',ids);
+   for(const [k,id] of ids.entries()){
+    const gid=dict[id];
+    if(typeof gid!=='string'||!/^[-a-f0-9]{36}$/i.test(gid))continue;
+    if(matches.has(gid)){
+     const previous=matches.get(gid);
+     if(!viaSteam&&previous.steamId)matches.set(gid,{...part[k],steamId:previous.steamId});
+     continue;
+    }
+    const g=part[k],base=byName.get(epicName(g.name));
+    matches.set(gid,viaSteam?{...(base||g),steamId:g.id}:g);
+   }
+  }
+ }
+ return [...matches];
+}
+async function epicRefresh(country){
+ if(!ITAD_API_KEY)return [];
+ return epicCached('epic-offers13:'+country,900000,async()=>{
+  const ids=await epicCached('epic-ids13',21600000,epicMatches);
+  const rows=[];
+  for(let i=0;i<ids.length;i+=180){
+   const batch=new Map(ids.slice(i,i+180));
+   const results=await epicPost('games/prices/v3?shops=16&country='+country,[...batch.keys()]);
+   for(const row of results){
+    const g=batch.get(row.id),d=epicOffer(row,country);
+    if(!g||!d)continue;
+    const url=epicPage(g.slug)||d.url;
+    if(!/^https:\/\/(?:[\w-]+\.)*(?:isthereanydeal\.com|epicgames\.com)\//i.test(url))continue;
+    rows.push({...g,url,price:d.price,cut:Number(d.cut)||0,end:Date.parse(d.expiry)||0});
+   }
+  }
+  return rows;
+ });
+}
+function epicWarm(country){
+ const key='warm13:'+country;
+ if(getCached(key))return;
+ setCached(key,{},180000);
+ epicFresh().catch(()=>{});
+ epicRefresh(country).catch(()=>{});
+}
+app.get('/api/epic/discover',async(req,res)=>{
+ try{
+  const country=(req.query.country||DEFAULT_COUNTRY).toUpperCase(),now=Date.now();
+  const view=['all','new','free','deals','giveaways','matched'].includes(req.query.view)?req.query.view:'all';
+  const q=epicName(req.query.q).slice(0,80);
+  epicWarm(country);
+  const promos=await Promise.race([epicGiveaways(country),new Promise(resolve=>setTimeout(()=>resolve(null),1750))]);
+  const fresh=getCached('epic-front13')||[],priced=getCached('epic-offers13:'+country);
+  const games=new Map();
+  for(const g of [...epicSeeds,...fresh]){
+   const key=g.slug;
+   games.set(key,{...g,url:epicPage(g.slug)});
+  }
+  for(const row of priced||[]){
+   if(row.end&&row.end<=now)continue;
+   const key=row.slug||'steam:'+row.steamId;
+   games.set(key,{...games.get(key),...row,free:row.price.amount===0&&!row.end});
+  }
+  const gifts=(promos||[]).filter(g=>g.gift?g.start<=Date.now()&&g.end>Date.now():g.start>Date.now());
+  gifts.sort((a,b)=>Number(b.gift)-Number(a.gift)||a.start-b.start);
+  let rows=[...games.values()];
+  if(view==='giveaways')rows=gifts;
+  if(view==='matched')rows=rows.filter(g=>g.steamId);
+  if(view==='free')rows=rows.filter(g=>g.free);
+  if(view==='new')rows=rows.filter(g=>g.date&&Date.parse(g.date)<=now).sort((a,b)=>b.date.localeCompare(a.date));
+  if(view==='deals')rows=rows.filter(g=>g.cut>0).sort((a,b)=>b.cut-a.cut);
+  if(view==='all')rows.sort((a,b)=>Number(!!b.price)-Number(!!a.price));
+  if(q)rows=rows.filter(g=>epicName(g.name).includes(q));
+  const pages=Math.max(1,Math.ceil(rows.length/24)),page=Math.min(pages,Math.max(1,parseInt(req.query.page)||1));
+  res.json({country,view,page,pages,total:rows.length,items:rows.slice((page-1)*24,page*24),
+    gifts,feedOk:!!promos,pricesReady:!!priced,library:games.size,priced:priced?.length||0});
+ }catch{res.status(503).json({error:'Epic discovery unavailable'});}
+});
+
 function epicOffer(row,country) {
   // ITAD shop 16. Do not substitute the first deal from another shop.
   if (!Array.isArray(row?.deals)) return undefined;
   return row.deals.find(d => Number(d?.shop?.id) === 16 &&
     d.price?.currency === PS_LOCALE_MAP[country]?.currency &&
-    Number.isFinite(d.price.amount) && d.price.amount > 0);
+    Number.isFinite(d.price.amount) && (!d.expiry||Date.parse(d.expiry)>Date.now()) &&
+    (d.price.amount>0 || (d.price.amount===0 && !d.voucher && d.regular?.currency===d.price.currency &&
+      ((d.regular.amount===0 && !d.expiry && !d.cut) ||
+       (d.regular.amount>0 && d.cut===100 && Date.parse(d.expiry)>Date.now())))));
 }
 app.get('/api/epic/price', async (req, res) => {
   try {
@@ -1874,7 +2453,7 @@ app.get('/api/epic/price', async (req, res) => {
 
     const cacheKey = `epic_price_v8:${country}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
-    if (cached) return res.json(cached);
+    if (cached && (!cached.expiresAt||Date.parse(cached.expiresAt)>Date.now())) return res.json(cached);
 
     const lookupRes = await fetch(
       `https://api.isthereanydeal.com/games/lookup/v1?key=${encodeURIComponent(ITAD_API_KEY)}&title=${encodeURIComponent(q)}`
@@ -1918,7 +2497,7 @@ app.get('/api/epic/price', async (req, res) => {
     const pricesJson = await pricesRes.json();
     const entry = Array.isArray(pricesJson) ? pricesJson[0] : null;
     const epicDeal = epicOffer(entry,country);
-    if (!epicDeal || typeof epicDeal.price?.amount !== 'number' || epicDeal.price.amount <= 0) {
+    if (!epicDeal || typeof epicDeal.price?.amount !== 'number' || epicDeal.price.amount < 0) {
       return res.json({ live: false, verified: false, priceStatus: 'unavailable', country, rejectedReason: 'no_matching_epic_price' });
     }
 
@@ -1937,7 +2516,8 @@ app.get('/api/epic/price', async (req, res) => {
       productId: gameId,
       title: gameNode.title || q,
       edition: titleCheck.edition,
-      priceType: cut > 0 ? 'discounted' : 'standard',
+      expiresAt: epicDeal.expiry || null,
+          priceType: epicDeal.price.amount===0 ? (epicDeal.expiry?'giveaway':'free_to_play') : cut > 0 ? 'discounted' : 'standard',
       format: 'Digital',
       condition: 'New',
       country,
@@ -3111,7 +3691,7 @@ async function fetchEpicBatchByTitles(entries, country = DEFAULT_COUNTRY) {
           const entry = idToEntry.get(item.id);
           if (!entry) continue;
           const epicDeal = epicOffer(item,country);
-          if (!epicDeal || typeof epicDeal.price?.amount !== 'number' || epicDeal.price.amount <= 0) continue;
+          if (!epicDeal || typeof epicDeal.price?.amount !== 'number' || epicDeal.price.amount < 0) continue;
           if (!validatePriceBounds(epicDeal.price.amount, epicDeal.price.currency, entry).ok) continue;
           const cut = epicDeal.cut || 0;
           bySlug[entry.slug] = {
@@ -3119,7 +3699,8 @@ async function fetchEpicBatchByTitles(entries, country = DEFAULT_COUNTRY) {
             price: epicDeal.price.amount,
             regular: epicDeal.regular?.amount ?? epicDeal.price.amount,
             cut,
-            priceType: cut > 0 ? 'discounted' : 'standard',
+            expiresAt: epicDeal.expiry || null,
+          priceType: epicDeal.price.amount===0 ? (epicDeal.expiry?'giveaway':'free_to_play') : cut > 0 ? 'discounted' : 'standard',
             currency: epicDeal.price.currency,
             historyLow: epicDeal.price.amount,
             url: epicDeal.url || '',
@@ -3160,6 +3741,7 @@ app.get('/api/catalog/live-prices', async (req, res) => {
   refreshSteam().catch(()=>{});
   try {
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
+    if(country===DEFAULT_COUNTRY&&ITAD_API_KEY)epicWarm(country);
     const steamIds = VERIFIED_PRODUCT_REGISTRY.map(e=>e.steamAppId).filter(Boolean);
 
     const epicEntries = VERIFIED_PRODUCT_REGISTRY.filter(e=>!e.stores || e.stores.includes('epic'));
@@ -3254,13 +3836,13 @@ app.get('/api/catalog/live-prices', async (req, res) => {
       }
 
       const cachedEpic = getCached(`epic_price_v8:${country}:${entry.title.toLowerCase()}`);
-      if (cachedEpic && cachedEpic.live && cachedEpic.verified && typeof cachedEpic.price === 'number' && cachedEpic.price > 0) {
+      if (cachedEpic && cachedEpic.live && cachedEpic.verified && typeof cachedEpic.price === 'number' && cachedEpic.price >= 0 && (!cachedEpic.expiresAt||Date.parse(cachedEpic.expiresAt)>Date.now())) {
         stores.epic = {
           productId: cachedEpic.productId || null,
           price: cachedEpic.price,
           regular: cachedEpic.regular ?? cachedEpic.price,
           cut: cachedEpic.cut || 0,
-          priceType: cachedEpic.cut > 0 ? 'discounted' : 'standard',
+          priceType: cachedEpic.priceType, expiresAt: cachedEpic.expiresAt,
           currency: cachedEpic.currency,
           historyLow: cachedEpic.historyLow ?? cachedEpic.price,
           url: cachedEpic.url,
@@ -3268,7 +3850,7 @@ app.get('/api/catalog/live-prices', async (req, res) => {
           liveDirect: true,
           verifiedAt: cachedEpic.verifiedAt || nowIso,
         };
-      } else if (epicBatchMap[entry.slug]) {
+      } else if (epicBatchMap[entry.slug] && (!epicBatchMap[entry.slug].expiresAt||Date.parse(epicBatchMap[entry.slug].expiresAt)>Date.now())) {
         stores.epic = epicBatchMap[entry.slug];
       }
 
