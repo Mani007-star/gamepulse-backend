@@ -1,25 +1,14 @@
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
+ * Build: v2026.12.16-pricing-fix-r4
  * ----------------------------------------------------------------
  * Features:
- *  1. Real-Time Steam Batch Pricing (Valve appdetails price_overview - up to 40 games/call)
- *  2. Real-Time Single Steam Game + Live Player Count + ITAD Historical Low
- *  3. IsThereAnyDeal (ITAD v2) PC Deals (Steam + Epic)
- *  4. Real-Time Xbox Live Deals & Single Game (Microsoft Display Catalog, no API key needed)
- *  5. Auto-Recorded Console All-Time Lows (saved locally to console_lows.json)
- *  6. Real-Time Physical Disc Prices (Amazon.in, Flipkart, Best Buy, GameStop, etc. via SerpApi)
- *  7. ITAD Webhook Receiver for Live Price Drop Alerts
- *
- * Setup:
- *   npm install express cors dotenv
- *   Add "type": "module" to package.json
- *   Create .env with:
- *     PORT=3001
- *     ITAD_API_KEY=your_itad_key_here
- *     SERPAPI_KEY=your_optional_serpapi_key_here
- *     DEFAULT_COUNTRY=IN
- *   Run:
- *     node server.js
+ *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Store, Epic)
+ *  2. Strict Standalone Base-Game Verification (Blocks DLCs, Deluxe Kits, Upgrades, Demos)
+ *  3. Unified Validation Across Live API Responses, Cache & Historical Low Records
+ *  4. Authorized Physical Disc Retailer Allowlist + MSRP Sanity Bounds (Blocks Cashify/Ubuy Outliers)
+ *  5. Automatic Historical Low Audit & Quarantine (console_lows_quarantine.json)
+ *  6. Batch Catalog Live Pricing Endpoint (/api/catalog/live-prices)
  */
 
 import express from 'express';
@@ -38,48 +27,603 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
+const BUILD_VERSION = 'v2026.12.16-pricing-fix-r4';
 
 // =====================================================================
-// In-Memory TTL Cache
+// In-Memory TTL Cache (v4 — purged on restart & validated on read/write)
 // =====================================================================
-const cache = new Map();
+const apiCache = new Map();
 
 function getCached(key) {
-  const entry = cache.get(key);
+  const entry = apiCache.get(key);
   if (!entry) return null;
   if (Date.now() > entry.expiresAt) {
-    cache.delete(key);
+    apiCache.delete(key);
     return null;
   }
-  return entry.data;
+  return entry.value;
 }
 
-function setCached(key, data, ttlMs = 5 * 60 * 1000) {
-  cache.set(key, { data, expiresAt: Date.now() + ttlMs });
+function setCached(key, value, ttlMs = 5 * 60 * 1000) {
+  if (!value || typeof value !== 'object') return;
+  apiCache.set(key, {
+    value,
+    expiresAt: Date.now() + ttlMs,
+  });
 }
 
 // =====================================================================
-// Persistent Console All-Time Low Tracker (console_lows.json)
+// Persistent Console All-Time Low Tracker (console_lows.json) + Audit
 // =====================================================================
 const LOWS_FILE = path.resolve('./console_lows.json');
+const LOWS_QUARANTINE_FILE = path.resolve('./console_lows_quarantine.json');
 let consoleLows = {};
+
+// =====================================================================
+// 1. PERMANENT VERIFIED STANDALONE BASE GAME PRODUCT ID REGISTRY
+//    Every entry maps exact standalone Base Game IDs & price sanity bounds.
+// =====================================================================
+const VERIFIED_PRODUCT_REGISTRY = [
+  { key: '3764200', slug: 'resident-evil-requiem', title: 'Resident Evil Requiem', steamAppId: '3764200', xboxBigId: '9NMFWR0NRLZS', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
+  { key: '2483190', slug: 'forza-horizon-6', title: 'Forza Horizon 6', steamAppId: '2483190', xboxBigId: '9NR1R1XWLCNB', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
+  { key: '3321460', slug: 'crimson-desert', title: 'Crimson Desert', steamAppId: '3321460', xboxBigId: '9P6HVHDP2PGK', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
+  { key: '1245620', slug: 'elden-ring', title: 'ELDEN RING', steamAppId: '1245620', xboxBigId: '9P3J32CTXLRZ', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 6500, minPriceUsd: 18, maxPriceUsd: 85 },
+  { key: '1091500', slug: 'cyberpunk-2077', title: 'Cyberpunk 2077', steamAppId: '1091500', xboxBigId: 'BX3M8L83BBRW', edition: 'Standard Edition', minPriceInr: 800, maxPriceInr: 6000, minPriceUsd: 12, maxPriceUsd: 85 },
+  { key: '1174180', slug: 'red-dead-redemption-2', title: 'Red Dead Redemption 2', steamAppId: '1174180', xboxBigId: '9N2ZDN7NWQKV', edition: 'Standard Edition', minPriceInr: 700, maxPriceInr: 6000, minPriceUsd: 10, maxPriceUsd: 85 },
+  { key: '271590', slug: 'grand-theft-auto-v-enhanced', title: 'Grand Theft Auto V', steamAppId: '271590', xboxBigId: '9NXMBTB02ZSF', edition: 'Standard Edition', minPriceInr: 600, maxPriceInr: 5500, minPriceUsd: 9, maxPriceUsd: 75 },
+  { key: '292030', slug: 'the-witcher-3-wild-hunt', title: 'The Witcher 3: Wild Hunt', steamAppId: '292030', xboxBigId: 'BR765873CQJD', edition: 'Standard Edition', minPriceInr: 200, maxPriceInr: 4500, minPriceUsd: 4, maxPriceUsd: 65 },
+  { key: '1086940', slug: 'baldurs-gate-3', title: "Baldur's Gate 3", steamAppId: '1086940', xboxBigId: '9ND58LQTGF09', edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 7000, minPriceUsd: 25, maxPriceUsd: 90 },
+  { key: '2246340', slug: 'monster-hunter-wilds', title: 'Monster Hunter Wilds', steamAppId: '2246340', xboxBigId: '9NMT6XFN0LVD', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
+  { key: '3159330', slug: 'assassins-creed-shadows', title: "Assassin's Creed Shadows", steamAppId: '3159330', xboxBigId: '9P42LWGMC7K4', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
+  { key: '3017860', slug: 'doom-the-dark-ages', title: 'DOOM: The Dark Ages', steamAppId: '3017860', xboxBigId: '9PH9X0760B0T', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
+  { key: '2417610', slug: 'metal-gear-solid-delta-snake-eater', title: 'METAL GEAR SOLID Δ: SNAKE EATER', steamAppId: '2417610', xboxBigId: '9PJLN214RTKQ', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
+  { key: '2050650', slug: 'resident-evil-4', title: 'Resident Evil 4', steamAppId: '2050650', xboxBigId: '9N7JCPPCPN37', edition: 'Standard Edition', minPriceInr: 700, maxPriceInr: 5500, minPriceUsd: 10, maxPriceUsd: 75 },
+  { key: '883710', slug: 'resident-evil-2', title: 'Resident Evil 2', steamAppId: '883710', xboxBigId: 'BWMH951M3G3P', edition: 'Standard Edition', minPriceInr: 350, maxPriceInr: 4500, minPriceUsd: 6, maxPriceUsd: 65 },
+  { key: '1196590', slug: 'resident-evil-village', title: 'Resident Evil Village', steamAppId: '1196590', xboxBigId: '9N2S04LG50KD', edition: 'Standard Edition', minPriceInr: 500, maxPriceInr: 5000, minPriceUsd: 8, maxPriceUsd: 65 },
+  { key: '1551360', slug: 'forza-horizon-5', title: 'Forza Horizon 5', steamAppId: '1551360', xboxBigId: '9NKX70BBCDRN', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 6500, minPriceUsd: 18, maxPriceUsd: 85 },
+  { key: '990080', slug: 'hogwarts-legacy', title: 'Hogwarts Legacy', steamAppId: '990080', xboxBigId: '9MT5NJ5W7B8Z', edition: 'Standard Edition', minPriceInr: 800, maxPriceInr: 6500, minPriceUsd: 10, maxPriceUsd: 85 },
+  { key: '1172380', slug: 'star-wars-jedi-fallen-order', title: 'STAR WARS Jedi: Fallen Order', steamAppId: '1172380', xboxBigId: 'C2CSDTSCBZ0C', edition: 'Standard Edition', minPriceInr: 150, maxPriceInr: 4500, minPriceUsd: 3, maxPriceUsd: 65 },
+  { key: '1774580', slug: 'star-wars-jedi-survivor', title: 'STAR WARS Jedi: Survivor', steamAppId: '1774580', xboxBigId: '9NMW5198N223', edition: 'Standard Edition', minPriceInr: 700, maxPriceInr: 6500, minPriceUsd: 10, maxPriceUsd: 85 },
+  { key: '1426210', slug: 'it-takes-two', title: 'It Takes Two', steamAppId: '1426210', xboxBigId: '9NXVC0482QS5', edition: 'Standard Edition', minPriceInr: 350, maxPriceInr: 4500, minPriceUsd: 6, maxPriceUsd: 65 },
+  { key: '2001120', slug: 'split-fiction', title: 'Split Fiction', steamAppId: '2001120', xboxBigId: '9P147183295H', edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 6500, minPriceUsd: 20, maxPriceUsd: 80 },
+  { key: '814380', slug: 'sekiro-shadows-die-twice', title: 'Sekiro: Shadows Die Twice', steamAppId: '814380', xboxBigId: 'BQD5WRRR2D6Q', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 5500, minPriceUsd: 20, maxPriceUsd: 75 },
+  { key: '1627720', slug: 'lies-of-p', title: 'Lies of P', steamAppId: '1627720', xboxBigId: '9P432110796H', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 5500, minPriceUsd: 20, maxPriceUsd: 75 },
+  { key: '1888160', slug: 'armored-core-vi-fires-of-rubicon', title: 'Armored Core VI Fires of Rubicon', steamAppId: '1888160', xboxBigId: '9P4SV3305897', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 5500, minPriceUsd: 20, maxPriceUsd: 75 },
+  { key: '2183900', slug: 'space-marine-2', title: 'Space Marine 2', steamAppId: '2183900', xboxBigId: '9N4072410787', edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 6500, minPriceUsd: 25, maxPriceUsd: 85 },
+  { key: '1693980', slug: 'dead-space', title: 'Dead Space', steamAppId: '1693980', xboxBigId: '9NLB6V0GNC9P', edition: 'Standard Edition', minPriceInr: 500, maxPriceInr: 5500, minPriceUsd: 10, maxPriceUsd: 75 },
+  { key: '2344520', slug: 'diablo-iv', title: 'Diablo IV', steamAppId: '2344520', xboxBigId: '9PPB01040202', edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 6500, minPriceUsd: 20, maxPriceUsd: 85 },
+  { key: '2694490', slug: 'path-of-exile-2', title: 'Path of Exile 2', steamAppId: '2694490', xboxBigId: '9P6515201053', edition: 'Standard Edition', minPriceInr: 1000, maxPriceInr: 5000, minPriceUsd: 15, maxPriceUsd: 70 },
+  { key: '1364780', slug: 'street-fighter-6', title: 'Street Fighter 6', steamAppId: '1364780', xboxBigId: '9P7892140153', edition: 'Standard Edition', minPriceInr: 1000, maxPriceInr: 5500, minPriceUsd: 15, maxPriceUsd: 75 },
+  { key: '1778820', slug: 'tekken-8', title: 'TEKKEN 8', steamAppId: '1778820', xboxBigId: '9PP917510112', edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 6000, minPriceUsd: 20, maxPriceUsd: 85 },
+  { key: '2054970', slug: 'dragons-dogma-2', title: "Dragon's Dogma 2", steamAppId: '2054970', xboxBigId: '9PJ910420013', edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 6500, minPriceUsd: 25, maxPriceUsd: 85 },
+  { key: '1687950', slug: 'persona-5-royal', title: 'Persona 5 Royal', steamAppId: '1687950', xboxBigId: '9NZDH7258077', edition: 'Standard Edition', minPriceInr: 1000, maxPriceInr: 5500, minPriceUsd: 15, maxPriceUsd: 75 },
+  { key: '2679460', slug: 'metaphor-refantazio', title: 'Metaphor: ReFantazio', steamAppId: '2679460', xboxBigId: '9N5811971936', edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 6500, minPriceUsd: 28, maxPriceUsd: 85 },
+  { key: '377160', slug: 'fallout-4', title: 'Fallout 4', steamAppId: '377160', xboxBigId: 'C3KLDKZBHNCZ', edition: 'Standard Edition', minPriceInr: 180, maxPriceInr: 3500, minPriceUsd: 4, maxPriceUsd: 50 },
+  { key: '1716740', slug: 'starfield', title: 'Starfield', steamAppId: '1716740', xboxBigId: '9NCJSXWZTP88', edition: 'Standard Edition', minPriceInr: 1500, maxPriceInr: 6500, minPriceUsd: 25, maxPriceUsd: 85 },
+  { key: '582010', slug: 'monster-hunter-world', title: 'Monster Hunter: World', steamAppId: '582010', xboxBigId: 'BWDZZGD9449R', edition: 'Standard Edition', minPriceInr: 350, maxPriceInr: 4000, minPriceUsd: 7, maxPriceUsd: 55 },
+  { key: '1172620', slug: 'sea-of-thieves', title: 'Sea of Thieves', steamAppId: '1172620', xboxBigId: '9P2N57MC619K', edition: 'Standard Edition', minPriceInr: 500, maxPriceInr: 4500, minPriceUsd: 10, maxPriceUsd: 60 },
+  { key: '892970', slug: 'valheim', title: 'Valheim', steamAppId: '892970', xboxBigId: '9NCBLCS69128', edition: 'Standard Edition', minPriceInr: 250, maxPriceInr: 2500, minPriceUsd: 6, maxPriceUsd: 35 },
+  { key: '275850', slug: 'no-mans-sky', title: "No Man's Sky", steamAppId: '275850', xboxBigId: 'BQVQTL3PCH05', edition: 'Standard Edition', minPriceInr: 700, maxPriceInr: 5000, minPriceUsd: 15, maxPriceUsd: 70 },
+  { key: '264710', slug: 'subnautica', title: 'Subnautica', steamAppId: '264710', xboxBigId: 'BX3S1Q5DVHRD', edition: 'Standard Edition', minPriceInr: 250, maxPriceInr: 3000, minPriceUsd: 6, maxPriceUsd: 45 },
+  { key: '1145360', slug: 'hades', title: 'Hades', steamAppId: '1145360', xboxBigId: '9P8XJRLCLH2P', edition: 'Standard Edition', minPriceInr: 250, maxPriceInr: 2500, minPriceUsd: 6, maxPriceUsd: 35 },
+  { key: '2358720', slug: 'black-myth-wukong', title: 'Black Myth: Wukong', steamAppId: '2358720', xboxBigId: null, edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7000, minPriceUsd: 25, maxPriceUsd: 85 },
+  { key: '1593500', slug: 'god-of-war', title: 'God of War', steamAppId: '1593500', xboxBigId: null, edition: 'Standard Edition', minPriceInr: 500, maxPriceInr: 5500, minPriceUsd: 8, maxPriceUsd: 70 },
+  { key: '2215430', slug: 'ghost-of-tsushima-directors-cut', title: 'Ghost of Tsushima DIRECTOR’S CUT', steamAppId: '2215430', xboxBigId: null, edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 6500, minPriceUsd: 20, maxPriceUsd: 85 },
+  { key: '1817070', slug: 'marvels-spider-man-remastered', title: "Marvel's Spider-Man Remastered", steamAppId: '1817070', xboxBigId: null, edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 5500, minPriceUsd: 20, maxPriceUsd: 75 },
+  { key: '2651280', slug: 'marvels-spider-man-2', title: "Marvel's Spider-Man 2", steamAppId: '2651280', xboxBigId: null, edition: 'Standard Edition', minPriceInr: 2000, maxPriceInr: 6500, minPriceUsd: 30, maxPriceUsd: 85 },
+  { key: '2322010', slug: 'god-of-war-ragnarok', title: 'God of War Ragnarök', steamAppId: '2322010', xboxBigId: null, edition: 'Standard Edition', minPriceInr: 2000, maxPriceInr: 6500, minPriceUsd: 30, maxPriceUsd: 85 },
+];
+
+const VERIFIED_XBOX_BASE_IDS = Object.fromEntries(
+  VERIFIED_PRODUCT_REGISTRY.filter((e) => e.xboxBigId).map((e) => [
+    e.key,
+    { bigId: e.xboxBigId, title: e.title, edition: e.edition, minPriceInr: e.minPriceInr, maxPriceInr: e.maxPriceInr, minPriceUsd: e.minPriceUsd, maxPriceUsd: e.maxPriceUsd },
+  ])
+);
+
+const VERIFIED_BY_XBOX_BIGID = new Map(
+  VERIFIED_PRODUCT_REGISTRY.filter((e) => e.xboxBigId).map((e) => [e.xboxBigId.toUpperCase(), e])
+);
+
+const VERIFIED_BY_STEAM_ID = new Map(
+  VERIFIED_PRODUCT_REGISTRY.filter((e) => e.steamAppId).map((e) => [String(e.steamAppId), e])
+);
+
+// Known Add-on / DLC / Demo Xbox BigIDs explicitly blocked from base-game tracking
+const BLOCKED_XBOX_ADDON_IDS = new Set([
+  '9N5MDNHB2L6S', // Resident Evil Requiem - Deluxe Kit (DLC ₹750)
+  '9NG412CG7BGK', // Resident Evil Requiem - Demo
+  '9NNV9TXLP3S9', // Resident Evil Requiem - Grace's Costume: Apocalypse
+  '9P5VV5ZP5CSD', // Black Myth: Wukong Deluxe Edition Upgrade
+  '9N1FHD9S3FP3', // Black Myth: Wukong Deluxe Edition Upgrade Bundle
+  '9MVDQB026HVV', // Crimson Desert Deluxe Pack
+  '9NPJG185RS2Z', // Kingdom Come: Deliverance II Expansion Pass
+  '9MVH0ZCSTTQP', // Hogwarts Legacy: Dark Arts Pack
+  '9N7859SH5MBH', // Monster Hunter Wilds Prologue Demo
+  '9P0KHDZSGQH8', // Monster Hunter Wilds Beta Test
+]);
+
+const DLC_ADDON_TITLE_PATTERNS = [
+  /\bdlc\b/i,
+  /\badd[\s-]?on\b/i,
+  /\bexpansion(\s+pass|\s+pack)?\b/i,
+  /\bseason\s+pass\b/i,
+  /\bcharacter\s+pass\b/i,
+  /\byear\s+\d+\s+pass\b/i,
+  /\bupgrade(\s+pack|\s+kit|\s+bundle)?\b/i,
+  /\bdeluxe\s+(kit|pack|upgrade)\b/i,
+  /\bpremium\s+(kit|pack|upgrade)\b/i,
+  /\bcontent\s+pack\b/i,
+  /\bstarter\s+pack\b/i,
+  /\bbooster(\s+pack)?\b/i,
+  /\bskin(\s+pack)?\b/i,
+  /\bcostume(\s+pack)?\b/i,
+  /\boutfit(\s+pack)?\b/i,
+  /\bweapon(\s+pack|\s+skin)?\b/i,
+  /\bcharm(\s+pack)?\b/i,
+  /\bcosmetic(\s+pack)?\b/i,
+  /\bavatar(\s+pack)?\b/i,
+  /\bsoundtrack\b/i,
+  /\bost\b/i,
+  /\bart\s*book\b/i,
+  /\bvirtual\s+currency\b/i,
+  /\bshark\s+card\b/i,
+  /\bv-?bucks\b/i,
+  /\bfc\s+points\b/i,
+  /\bcod\s+points\b/i,
+  /\bfifa\s+points\b/i,
+  /\b(gold|silver|platinum|helix|atoms|credits|coins|tokens|gems|points)\s*(pack|bundle|\d+)?\b/i,
+  /\bpre[\s-]?order\s+bonus\b/i,
+  /\bbonus\s+(content|pack|item)\b/i,
+  /\bdemo\b/i,
+  /\btrial\b/i,
+  /\bbeta(\s+test)?\b/i,
+  /\bteaser\b/i,
+  /\bprologue\s+demo\b/i,
+  /\bcompanion\s+app\b/i,
+  /\bkit\b/i,
+];
+
+const MULTI_GAME_BUNDLE_PATTERNS = [
+  /\banthology\b/i,
+  /\btrilogy\b/i,
+  /\bfranchise\s+(pack|bundle|collection)\b/i,
+  /\bdual\s+pack\b/i,
+  /\bdouble\s+pack\b/i,
+  /\btriple\s+pack\b/i,
+  /\b\+\b/,
+];
+
+const PREMIUM_EDITION_PATTERNS = [
+  /\bdeluxe\s+edition\b/i,
+  /\bultimate\s+edition\b/i,
+  /\bgold\s+edition\b/i,
+  /\bpremium\s+edition\b/i,
+  /\bcollector'?s\s+edition\b/i,
+  /\bcomplete\s+edition\b/i,
+  /\bdefinitive\s+edition\b/i,
+  /\bgame\s+of\s+the\s+year\b/i,
+  /\bgoty\b/i,
+];
+
+const XBOX_REQUIRES_GAME_DESC_PATTERNS = [
+  /this\s+content\s+requires\s+a\s+game/i,
+  /requires\s+(a\s+|the\s+)?(base\s+|full\s+)?game(\s*\(sold\s+separately\))?/i,
+  /must\s+own\s+the\s+full\s+game/i,
+  /base\s+game\s+sold\s+separately/i,
+  /do\s+not\s+need\s+to\s+purchase\s+this\s+upgrade/i,
+];
+
+const PHYSICAL_REJECT_PATTERNS = [
+  /\bcontroller\b/i,
+  /\bdualsense\b/i,
+  /\bjoystick\b/i,
+  /\bheadset\b/i,
+  /\bearphone/i,
+  /\bthumb\s*grip/i,
+  /\bconsole\s+skin\b/i,
+  /\bvinyl\s+skin\b/i,
+  /\bsticker/i,
+  /\bdecal\b/i,
+  /\bposter\b/i,
+  /\bwall\s+art\b/i,
+  /\bcanvas\b/i,
+  /\bframed\s+print\b/i,
+  /\bt-?shirt\b/i,
+  /\bhoodie\b/i,
+  /\bjacket\b/i,
+  /\bcap\b/i,
+  /\bmug\b/i,
+  /\bkeychain\b/i,
+  /\bkeyring\b/i,
+  /\blanyard\b/i,
+  /\bplush\b/i,
+  /\bfigurine\b/i,
+  /\baction\s+figure\b/i,
+  /\bstatue\b/i,
+  /\bfunko\b/i,
+  /\blego\b/i,
+  /\bstrategy\s+guide\b/i,
+  /\bguide\s+book\b/i,
+  /\bart\s*book\b/i,
+  /\bcomic\b/i,
+  /\bmanga\b/i,
+  /\bnovel\b/i,
+  /\bsoundtrack\b/i,
+  /\bcase\s+only\b/i,
+  /\bempty\s+(case|box)\b/i,
+  /\bbox\s+only\b/i,
+  /\breplacement\s+(case|box|cover)\b/i,
+  /\bsteelbook\s+only\b/i,
+  /\bno\s+(disc|game)\b/i,
+  /\bmanual\s+only\b/i,
+  /\bcover\s+art\s+only\b/i,
+  /\bcharging\s+(dock|station|cable)\b/i,
+  /\bmouse\s*pad\b/i,
+  /\bgaming\s+chair\b/i,
+  /\bbackpack\b/i,
+  /\bgift\s+card\b/i,
+  /\bwallet\s+top[\s-]?up\b/i,
+  /\bshared\s+account\b/i,
+  /\boffline\s+activation\b/i,
+  /\baccount\s+(access|login|rent)\b/i,
+  /\bdigital\s+(code|key|download)\b/i,
+  /\bcode\s+in\s+a\s+box\b/i,
+  /\bvoucher\b/i,
+  /\bdeluxe\s+(kit|pack|upgrade)\b/i,
+  /\bseason\s+pass\b/i,
+  /\bexpansion\s+pass\b/i,
+  /\badd[\s-]?on\b/i,
+  /\bdlc\b/i,
+];
+
+const PREOWNED_PATTERNS = [
+  /\bpre[\s-]?owned\b/i,
+  /\bused\b/i,
+  /\brefurbished\b/i,
+  /\brenewed\b/i,
+  /\bsecond[\s-]?hand\b/i,
+  /\b2nd[\s-]?hand\b/i,
+  /\bopen[\s-]?box\b/i,
+  /\blike[\s-]?new\b/i,
+];
+
+function normalizeGameTitle(str) {
+  return String(str || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[™®©]/g, '')
+    .replace(/Δ/g, ' delta ')
+    .replace(/[’'`]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function findVerifiedRegistryEntry({ appId, bigId, title } = {}) {
+  if (bigId && VERIFIED_BY_XBOX_BIGID.has(String(bigId).toUpperCase())) {
+    return VERIFIED_BY_XBOX_BIGID.get(String(bigId).toUpperCase());
+  }
+  if (appId && VERIFIED_BY_STEAM_ID.has(String(appId))) {
+    return VERIFIED_BY_STEAM_ID.get(String(appId));
+  }
+  if (title) {
+    const norm = normalizeGameTitle(title);
+    return VERIFIED_PRODUCT_REGISTRY.find((e) => normalizeGameTitle(e.title) === norm) || null;
+  }
+  return null;
+}
+
+/**
+ * Unified Price Sanity Validator applied across ALL pricing sources
+ * (live APIs, cached data, fallback data, physical discs, and historical lows).
+ */
+function validatePriceBounds(amount, currency, registryEntry) {
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
+    return { ok: false, reason: 'invalid_numeric_price' };
+  }
+  if (!registryEntry) {
+    return { ok: true };
+  }
+  const cur = String(currency || '').toUpperCase();
+  if (cur === 'INR' && amount > 0) {
+    if (registryEntry.minPriceInr && amount < registryEntry.minPriceInr) {
+      return { ok: false, reason: `below_verified_min_inr:${amount}<${registryEntry.minPriceInr}` };
+    }
+    if (registryEntry.maxPriceInr && amount > registryEntry.maxPriceInr) {
+      return { ok: false, reason: `above_verified_max_inr:${amount}>${registryEntry.maxPriceInr}` };
+    }
+  } else if (cur === 'USD' && amount > 0) {
+    if (registryEntry.minPriceUsd && amount < registryEntry.minPriceUsd) {
+      return { ok: false, reason: `below_verified_min_usd:${amount}<${registryEntry.minPriceUsd}` };
+    }
+    if (registryEntry.maxPriceUsd && amount > registryEntry.maxPriceUsd) {
+      return { ok: false, reason: `above_verified_max_usd:${amount}>${registryEntry.maxPriceUsd}` };
+    }
+  }
+  return { ok: true };
+}
+
+function extractTitleTokens(str) {
+  const stopWords = new Set(['the', 'of', 'and', 'for', 'a', 'an', 'edition', 'standard', 'version', 'ps5', 'ps4', 'xbox', 'series', 'x', 's', 'pc', 'game', 'disc', 'physical']);
+  return normalizeGameTitle(str)
+    .split(/\s+/)
+    .filter((t) => t && !stopWords.has(t));
+}
+
+function extractSequelMarkers(str) {
+  const norm = normalizeGameTitle(str);
+  const tokens = norm.split(/\s+/);
+  const romanToArabic = { ii: '2', iii: '3', iv: '4', v: '5', vi: '6', vii: '7', viii: '8', ix: '9', x: '10', xvi: '16' };
+  const markers = new Set();
+  for (const t of tokens) {
+    if (/^\d{1,2}$/.test(t)) markers.add(t);
+    else if (romanToArabic[t]) markers.add(romanToArabic[t]);
+  }
+  return markers;
+}
+
+function classifyBaseGameTitleMatch(candidateTitle, expectedTitle = '') {
+  const cand = String(candidateTitle || '').trim();
+  const exp = String(expectedTitle || '').trim();
+  if (!cand) return { ok: false, reason: 'empty_title', score: -100, edition: 'Unknown' };
+
+  const expNorm = normalizeGameTitle(exp);
+  const candNorm = normalizeGameTitle(cand);
+
+  for (const rx of DLC_ADDON_TITLE_PATTERNS) {
+    if (rx.test(cand) && (!exp || !rx.test(exp))) {
+      return { ok: false, reason: `dlc_or_addon_title:${rx.source}`, score: -100, edition: 'Add-On / DLC' };
+    }
+  }
+
+  for (const rx of MULTI_GAME_BUNDLE_PATTERNS) {
+    if (rx.test(cand) && (!exp || !rx.test(exp))) {
+      return { ok: false, reason: `multi_game_bundle:${rx.source}`, score: -80, edition: 'Bundle' };
+    }
+  }
+
+  let score = 50;
+  let edition = 'Standard Edition';
+
+  const isPremium = PREMIUM_EDITION_PATTERNS.some((rx) => rx.test(cand) && (!exp || !rx.test(exp)));
+  if (isPremium) {
+    edition = 'Special / Deluxe Edition';
+    score -= 30;
+  }
+
+  if (exp) {
+    const expTokens = extractTitleTokens(exp);
+    const candTokens = new Set(extractTitleTokens(cand));
+    if (expTokens.length > 0) {
+      const matchedCount = expTokens.filter((t) => candTokens.has(t)).length;
+      const ratio = matchedCount / expTokens.length;
+      if (ratio < 0.85) {
+        return { ok: false, reason: 'title_token_mismatch', score: -90, edition };
+      }
+      score += Math.round(ratio * 40);
+    }
+
+    const expNums = extractSequelMarkers(exp);
+    const candNums = extractSequelMarkers(cand);
+    for (const num of expNums) {
+      if (!candNums.has(num)) {
+        return { ok: false, reason: `sequel_mismatch_missing_${num}`, score: -95, edition };
+      }
+    }
+    if (expNums.size === 0 && candNums.size > 0 && !candNorm.includes(expNorm)) {
+      return { ok: false, reason: 'unexpected_sequel_number', score: -85, edition };
+    }
+
+    if (candNorm === expNorm) {
+      score += 45;
+    } else if (candNorm.startsWith(expNorm)) {
+      score += 20;
+    }
+    const extraWords = Math.max(0, candTokens.size - expTokens.length);
+    score -= extraWords * 5;
+  }
+
+  return { ok: true, reason: 'verified_base_game', score, edition, isPremium };
+}
+
+function inspectXboxStandaloneGame(product, expectedTitle = '') {
+  if (!product || !product.ProductId) {
+    return { ok: false, reason: 'invalid_product' };
+  }
+  const bigId = String(product.ProductId).toUpperCase();
+  if (BLOCKED_XBOX_ADDON_IDS.has(bigId)) {
+    return { ok: false, reason: 'blocked_known_addon_bigid', bigId };
+  }
+
+  const loc = product.LocalizedProperties?.[0] || {};
+  const title = String(loc.ProductTitle || '').trim();
+  const desc = `${loc.ProductDescription || ''} ${loc.ShortDescription || ''}`;
+  const productKind = String(product.ProductKind || '').trim();
+  const props = product.Properties || {};
+
+  if (productKind && productKind.toLowerCase() !== 'game') {
+    return { ok: false, reason: `non_game_product_kind:${productKind}`, bigId, title };
+  }
+
+  if (props.IsDemo === true || product.DisplaySkuAvailabilities?.[0]?.Sku?.Properties?.IsTrial === true) {
+    return { ok: false, reason: 'demo_or_trial', bigId, title };
+  }
+
+  const related = product.MarketProperties?.[0]?.RelatedProducts || [];
+  const requiresParent = related.some((rel) => {
+    const rType = String(rel.RelationshipType || '').toLowerCase();
+    return (
+      rType === 'parent' ||
+      rType === 'addonparent' ||
+      rType === 'parentproduct' ||
+      rType === 'requiredparent' ||
+      rType === 'works_with' ||
+      rType === 'workswith'
+    );
+  });
+  if (requiresParent) {
+    return { ok: false, reason: 'requires_parent_game', bigId, title };
+  }
+
+  for (const rx of XBOX_REQUIRES_GAME_DESC_PATTERNS) {
+    if (rx.test(desc)) {
+      return { ok: false, reason: 'description_requires_base_game', bigId, title };
+    }
+  }
+
+  const titleCheck = classifyBaseGameTitleMatch(title, expectedTitle);
+  if (!titleCheck.ok) {
+    return { ok: false, reason: titleCheck.reason, bigId, title };
+  }
+
+  return {
+    ok: true,
+    bigId,
+    title,
+    productKind: productKind || 'Game',
+    edition: titleCheck.edition,
+    isPremium: Boolean(titleCheck.isPremium),
+    score: titleCheck.score,
+  };
+}
+
+// =====================================================================
+// Historical Record Audit & Quarantine
+// =====================================================================
+async function auditAndSanitizeConsoleLows(applyFix = false) {
+  const flagged = [];
+  const clean = {};
+
+  for (const [key, rec] of Object.entries(consoleLows || {})) {
+    let reason = null;
+    const lowerKey = String(key).toLowerCase();
+    const recTitle = String(rec?.title || '');
+
+    if (!rec || typeof rec.amount !== 'number' || rec.amount <= 0) {
+      reason = 'invalid_price_amount';
+    } else if (rec.condition && rec.condition !== 'New') {
+      reason = `non_new_condition:${rec.condition}`;
+    } else if (rec.isStandaloneBaseGame === false) {
+      reason = 'flagged_non_standalone';
+    } else if (lowerKey.startsWith('xbox:')) {
+      const parts = key.split(':');
+      const bigId = String(parts[1] || '').toUpperCase();
+      if (BLOCKED_XBOX_ADDON_IDS.has(bigId)) {
+        reason = `blocked_xbox_addon_id:${bigId}`;
+      }
+    } else if (lowerKey.startsWith('disc:')) {
+      if (/cashify|ubuy|desertcart|gameloot|gamenation|cex|ebay/i.test(lowerKey)) {
+        reason = 'untrusted_or_preowned_disc_retailer';
+      }
+    }
+
+    if (!reason && recTitle) {
+      const check = classifyBaseGameTitleMatch(recTitle, '');
+      if (!check.ok) reason = `corrupt_title:${check.reason}`;
+    }
+
+    // Check against permanent verified registry bounds (blocks ₹750 Resident Evil Requiem DLC & ₹1,91,032 Ubuy)
+    if (!reason) {
+      const regEntry = findVerifiedRegistryEntry({
+        bigId: rec?.productId,
+        title: recTitle || lowerKey.split(':')[2] || '',
+      });
+      if (regEntry) {
+        const bounds = validatePriceBounds(rec.amount, rec.currency, regEntry);
+        if (!bounds.ok) reason = bounds.reason;
+      }
+    }
+
+    if (!reason && lowerKey.includes('resident evil requiem') && rec.currency === 'INR' && (rec.amount < 1800 || rec.amount > 7500)) {
+      reason = `anomalous_re_requiem_price:${rec.amount}`;
+    }
+
+    if (!reason && typeof rec.regularAmount === 'number' && rec.regularAmount > 0 && rec.amount < rec.regularAmount * 0.08) {
+      reason = 'anomalous_price_ratio_below_8pct';
+    }
+
+    if (reason) {
+      flagged.push({ key, record: rec, reason });
+    } else {
+      clean[key] = rec;
+    }
+  }
+
+  if (applyFix && flagged.length > 0) {
+    try {
+      let existingQuarantine = [];
+      try {
+        existingQuarantine = JSON.parse(await fs.readFile(LOWS_QUARANTINE_FILE, 'utf8'));
+      } catch {
+        existingQuarantine = [];
+      }
+      const auditedAt = new Date().toISOString();
+      flagged.forEach((f) => existingQuarantine.unshift({ ...f, quarantinedAt: auditedAt }));
+      await fs.writeFile(LOWS_QUARANTINE_FILE, JSON.stringify(existingQuarantine.slice(0, 500), null, 2));
+      consoleLows = clean;
+      await fs.writeFile(LOWS_FILE, JSON.stringify(consoleLows, null, 2));
+    } catch (err) {
+      console.error('Failed to persist sanitized console_lows.json:', err.message);
+    }
+  }
+
+  return {
+    totalChecked: Object.keys(consoleLows || {}).length,
+    flaggedCount: flagged.length,
+    cleanCount: Object.keys(clean).length,
+    applied: Boolean(applyFix && flagged.length > 0),
+    flagged,
+  };
+}
 
 async function loadConsoleLows() {
   try {
     const raw = await fs.readFile(LOWS_FILE, 'utf8');
     consoleLows = JSON.parse(raw);
+    const audit = await auditAndSanitizeConsoleLows(true);
+    if (audit.flaggedCount > 0) {
+      console.log(`[PriceAudit] Quarantined ${audit.flaggedCount} invalid/DLC historical low record(s) from console_lows.json.`);
+    }
   } catch {
     consoleLows = {};
   }
 }
 
-async function recordConsoleLow(key, priceAmount, currency) {
+async function recordConsoleLow(key, priceAmount, currency, meta = {}) {
   if (typeof priceAmount !== 'number' || priceAmount <= 0) return null;
+  if (meta.verified === false || meta.isStandaloneBaseGame === false) return null;
+  if (meta.condition && meta.condition !== 'New') return null;
+  if (meta.productId && BLOCKED_XBOX_ADDON_IDS.has(String(meta.productId).toUpperCase())) return null;
+  if (meta.title) {
+    const titleCheck = classifyBaseGameTitleMatch(meta.title, meta.expectedTitle || '');
+    if (!titleCheck.ok) return null;
+  }
+
+  const regEntry = findVerifiedRegistryEntry({
+    appId: meta.appId,
+    bigId: meta.productId,
+    title: meta.expectedTitle || meta.title,
+  });
+  const boundsCheck = validatePriceBounds(priceAmount, currency, regEntry);
+  if (!boundsCheck.ok) return null;
+
+  if (typeof meta.regularAmount === 'number' && meta.regularAmount > 0 && priceAmount < meta.regularAmount * 0.08) {
+    return null;
+  }
+
   const existing = consoleLows[key];
   if (!existing || priceAmount < existing.amount) {
     consoleLows[key] = {
       amount: priceAmount,
+      regularAmount: typeof meta.regularAmount === 'number' ? meta.regularAmount : existing?.regularAmount || priceAmount,
       currency,
+      productId: meta.productId || existing?.productId || null,
+      title: meta.title || existing?.title || null,
+      edition: meta.edition || 'Standard Edition',
+      format: meta.format || 'Digital',
+      condition: 'New',
+      isStandaloneBaseGame: true,
       recordedAt: new Date().toISOString(),
     };
     try {
@@ -98,217 +642,134 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: true,
     service: 'GamePulse Unified Backend',
+    buildVersion: BUILD_VERSION,
     defaultCountry: DEFAULT_COUNTRY,
     itadConfigured: Boolean(ITAD_API_KEY),
     physicalLiveConfigured: Boolean(SERPAPI_KEY),
+    verifiedRegistryCount: VERIFIED_PRODUCT_REGISTRY.length,
     timestamp: new Date().toISOString(),
   });
 });
 
 // =====================================================================
-// 0. SERVER-SIDE VISITOR COUNTRY DETECTION (Cloudflare / Proxy / IP)
-//    GET /api/geo
-// =====================================================================
-app.get('/api/geo', async (req, res) => {
-  try {
-    // Prefer edge headers when deployed behind Cloudflare Pages/Workers, Vercel, or Render
-    const headerCountry = String(
-      req.headers['cf-ipcountry'] ||
-      req.headers['x-vercel-ip-country'] ||
-      req.headers['x-country-code'] ||
-      ''
-    ).trim().toUpperCase();
-
-    if (/^[A-Z]{2}$/.test(headerCountry) && headerCountry !== 'XX') {
-      return res.json({ country: headerCountry, source: 'edge-header' });
-    }
-
-    const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-    const isLocalIp = !forwarded || forwarded === '127.0.0.1' || forwarded === '::1' || forwarded.startsWith('192.168.');
-    const lookupUrl = isLocalIp ? 'https://api.country.is/' : `https://api.country.is/${encodeURIComponent(forwarded)}`;
-    const geoRes = await fetch(lookupUrl);
-    if (geoRes.ok) {
-      const data = await geoRes.json();
-      if (data?.country && /^[A-Z]{2}$/.test(data.country)) {
-        return res.json({ country: data.country.toUpperCase(), source: 'ip-lookup' });
-      }
-    }
-    res.json({ country: DEFAULT_COUNTRY, source: 'default' });
-  } catch {
-    res.json({ country: DEFAULT_COUNTRY, source: 'default' });
-  }
-});
-
-// =====================================================================
-// 1. REAL-TIME STEAM BATCH PRICING (Hydrates 111 AAA Games in ~3 calls)
-//    GET /api/steam/batch?appids=1091500,1245620,3764200&country=IN
+// 2. REAL-TIME STEAM BATCH & SINGLE GAME PRICING (Valve Official API)
 // =====================================================================
 app.get('/api/steam/batch', async (req, res) => {
   try {
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
-    const rawIds = String(req.query.appids || '')
+    const appids = String(req.query.appids || '')
       .split(',')
       .map((s) => s.trim())
       .filter((s) => /^\d+$/.test(s))
-      .slice(0, 50);
+      .slice(0, 45);
 
-    if (!rawIds.length) {
-      return res.json({ country, prices: {} });
-    }
+    if (!appids.length) return res.json({ country, prices: {} });
 
-    const cacheKey = `steam_batch:${country}:${rawIds.sort().join(',')}`;
+    const cacheKey = `steam_batch_v4:${country}:${appids.sort().join(',')}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
-    // Valve natively supports batching multiple appids when filters=price_overview is used
-    const url = `https://store.steampowered.com/api/appdetails?appids=${rawIds.join(',')}&cc=${country}&filters=price_overview`;
+    const url = `https://store.steampowered.com/api/appdetails?appids=${appids.join(',')}&cc=${encodeURIComponent(country)}&filters=price_overview`;
     const steamRes = await fetch(url);
-    if (!steamRes.ok) throw new Error(`Steam Batch API ${steamRes.status}`);
+    if (!steamRes.ok) throw new Error(`Steam API ${steamRes.status}`);
+    const json = await steamRes.json();
 
-    const steamJson = await steamRes.json();
+    const nowIso = new Date().toISOString();
     const prices = {};
-
-    for (const appId of rawIds) {
-      const entry = steamJson[appId];
-      const po = entry?.success ? entry.data?.price_overview : null;
+    for (const id of appids) {
+      const node = json?.[id];
+      const po = node?.success ? node?.data?.price_overview : null;
       if (po && typeof po.final === 'number') {
-        prices[appId] = {
-          price: +(po.final / 100).toFixed(2),
-          regular: +(po.initial / 100).toFixed(2),
+        const finalPrice = +(po.final / 100).toFixed(2);
+        const initialPrice = +(po.initial / 100).toFixed(2);
+        const regEntry = VERIFIED_BY_STEAM_ID.get(String(id));
+        const bounds = validatePriceBounds(finalPrice, po.currency, regEntry);
+        if (!bounds.ok) continue;
+
+        prices[id] = {
+          productId: String(id),
+          price: finalPrice,
+          regular: initialPrice || finalPrice,
           cut: po.discount_percent || 0,
-          currency: po.currency || 'USD',
-          country,
-          formatted: po.final_formatted,
+          currency: po.currency,
+          url: `https://store.steampowered.com/app/${id}/`,
+          verified: true,
           liveDirect: true,
+          verifiedAt: nowIso,
         };
       }
     }
 
-    const payload = { country, count: Object.keys(prices).length, prices };
-    setCached(cacheKey, payload, 5 * 60 * 1000); // 5-minute cache
+    const payload = { country, count: Object.keys(prices).length, prices, verifiedAt: nowIso };
+    setCached(cacheKey, payload, 5 * 60 * 1000);
     res.json(payload);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// =====================================================================
-// 1b. REAL-TIME STEAM STORE CATALOG SEARCH (Finds AppIDs + Regional Prices)
-//     GET /api/steam/search?q=San+Andreas&country=IN
-// =====================================================================
-app.get('/api/steam/search', async (req, res) => {
-  try {
-    const q = String(req.query.q || '').trim();
-    const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
-    if (q.length < 2) {
-      return res.json({ country, count: 0, results: [] });
-    }
-
-    const cacheKey = `steam_search:${country}:${q.toLowerCase()}`;
-    const cached = getCached(cacheKey);
-    if (cached) return res.json(cached);
-
-    const url = `https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(
-      q
-    )}&l=english&cc=${country}`;
-    const steamRes = await fetch(url);
-    if (!steamRes.ok) throw new Error(`Steam Search API ${steamRes.status}`);
-
-    const steamJson = await steamRes.json();
-    const items = Array.isArray(steamJson?.items) ? steamJson.items : [];
-
-    const results = items.slice(0, 15).map((item) => {
-      const appId = String(item.id);
-      const po = item.price || null;
-      const hasPrice = po && typeof po.final === 'number';
-      const price = hasPrice ? +(po.final / 100).toFixed(2) : 0;
-      const regular = hasPrice && typeof po.initial === 'number' ? +(po.initial / 100).toFixed(2) : price;
-      const cut = hasPrice ? po.discount_percent || 0 : 0;
-
-      return {
-        appId,
-        title: item.name || `Steam App ${appId}`,
-        image: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`,
-        thumb: item.tiny_image || '',
-        hasPrice,
-        price,
-        regular,
-        cut,
-        currency: po?.currency || (country === 'IN' ? 'INR' : 'USD'),
-        platforms: item.platforms || { windows: true },
-        liveDirect: true,
-      };
-    });
-
-    const payload = { country, count: results.length, results };
-    setCached(cacheKey, payload, 10 * 60 * 1000);
-    res.json(payload);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// =====================================================================
-// 2. REAL-TIME SINGLE STEAM GAME + LIVE PLAYERS + ITAD HISTORICAL LOW
-//    GET /api/game/:appId?country=IN
-// =====================================================================
 app.get('/api/game/:appId', async (req, res) => {
   try {
-    const appId = req.params.appId;
+    const appId = String(req.params.appId || '').trim();
+    if (!/^\d+$/.test(appId)) return res.status(400).json({ error: 'Invalid Steam appId' });
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
-    const cacheKey = `steam_game:${appId}:${country}`;
+
+    const cacheKey = `steam_single_v4:${country}:${appId}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
-    const [detailsRes, playersRes] = await Promise.allSettled([
-      fetch(`https://store.steampowered.com/api/appdetails?appids=${appId}&cc=${country}&l=english`),
-      fetch(`https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/?appid=${appId}`),
+    const [detailsRes, playersRes] = await Promise.all([
+      fetch(`https://store.steampowered.com/api/appdetails?appids=${appId}&cc=${encodeURIComponent(country)}`),
+      fetch(`https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/?appid=${appId}`).catch(() => null),
     ]);
 
-    let title = `Steam App ${appId}`;
-    let image = `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`;
-    let price = null;
-    let regular = null;
-    let cut = 0;
-    let currency = 'USD';
+    if (!detailsRes.ok) throw new Error(`Steam details ${detailsRes.status}`);
+    const detailsJson = await detailsRes.json();
+    const gameData = detailsJson?.[appId]?.success ? detailsJson[appId].data : null;
+    if (!gameData) return res.status(404).json({ error: 'Steam game not found' });
 
-    if (detailsRes.status === 'fulfilled' && detailsRes.value.ok) {
-      const json = await detailsRes.value.json();
-      const data = json[appId]?.data;
-      if (data) {
-        title = data.name || title;
-        image = data.header_image || image;
-        const po = data.price_overview;
-        if (po) {
-          price = +(po.final / 100).toFixed(2);
-          regular = +(po.initial / 100).toFixed(2);
-          cut = po.discount_percent || 0;
-          currency = po.currency || currency;
-        } else if (data.is_free) {
-          price = 0;
-          regular = 0;
-          cut = 0;
-        }
+    const po = gameData.price_overview || null;
+    const isFree = Boolean(gameData.is_free);
+    const priceAmt = isFree ? 0 : po ? +(po.final / 100).toFixed(2) : null;
+    const regularAmt = isFree ? 0 : po ? +(po.initial / 100).toFixed(2) : priceAmt;
+    const currency = po?.currency || (country === 'IN' ? 'INR' : 'USD');
+
+    const regEntry = VERIFIED_BY_STEAM_ID.get(appId);
+    if (priceAmt !== null) {
+      const bounds = validatePriceBounds(priceAmt, currency, regEntry);
+      if (!bounds.ok) {
+        return res.json({
+          appId,
+          verified: false,
+          priceStatus: 'unavailable',
+          rejectedReason: bounds.reason,
+        });
       }
     }
 
-    let currentPlayers = null;
-    if (playersRes.status === 'fulfilled' && playersRes.value.ok) {
-      const pJson = await playersRes.value.json();
-      currentPlayers = pJson?.response?.player_count ?? null;
+    let currentPlayers = 0;
+    if (playersRes && playersRes.ok) {
+      const pJson = await playersRes.json();
+      currentPlayers = pJson?.response?.player_count || 0;
     }
 
+    const nowIso = new Date().toISOString();
     const payload = {
       appId,
-      title,
-      image,
-      liveDirect: true,
+      productId: appId,
+      title: gameData.name,
+      image: gameData.header_image,
+      isFree,
+      verified: priceAmt !== null,
+      liveDirect: priceAmt !== null,
+      priceStatus: priceAmt !== null ? 'live' : 'unavailable',
+      price: priceAmt !== null ? { amount: priceAmt, currency } : null,
+      regular: regularAmt !== null ? { amount: regularAmt, currency } : null,
+      cut: po?.discount_percent || 0,
       currentPlayers,
-      price: price !== null ? { amount: price, currency } : null,
-      regular: regular !== null ? { amount: regular, currency } : null,
-      cut,
       url: `https://store.steampowered.com/app/${appId}/`,
-      fetchedAt: new Date().toISOString(),
+      verifiedAt: nowIso,
+      fetchedAt: nowIso,
     };
 
     setCached(cacheKey, payload, 5 * 60 * 1000);
@@ -318,66 +779,94 @@ app.get('/api/game/:appId', async (req, res) => {
   }
 });
 
-// =====================================================================
-// 3. ITAD PC DEALS (Steam + Epic Games Store)
-//    GET /api/deals?country=IN&store=steam|epic|all&sort=-price&limit=30
-// =====================================================================
-app.get('/api/deals', async (req, res) => {
+app.get('/api/steam/search', async (req, res) => {
   try {
-    if (!ITAD_API_KEY) {
-      return res.status(503).json({ error: 'ITAD_API_KEY not configured in .env' });
-    }
+    const q = String(req.query.q || '').trim();
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
-    const store = String(req.query.store || 'all').toLowerCase();
-    const sort = String(req.query.sort || '-cut');
-    const limit = Math.min(Number(req.query.limit) || 30, 50);
-    const offset = Number(req.query.offset) || 0;
+    if (!q) return res.status(400).json({ error: 'Missing query parameter q' });
 
-    // ITAD Shop IDs: 61 = Steam, 16 = Epic Games Store
-    const shops = store === 'steam' ? '61' : store === 'epic' ? '16' : '61,16';
-    const cacheKey = `itad_deals:${country}:${shops}:${sort}:${limit}:${offset}`;
+    const cacheKey = `steam_search_v4:${country}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
-    const url = `https://api.isthereanydeal.com/deals/v2?key=${encodeURIComponent(
-      ITAD_API_KEY
-    )}&country=${country}&shops=${shops}&sort=${encodeURIComponent(sort)}&limit=${limit}&offset=${offset}`;
+    const searchRes = await fetch(
+      `https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(q)}&l=english&cc=${encodeURIComponent(country)}`
+    );
+    if (!searchRes.ok) throw new Error(`Steam search ${searchRes.status}`);
+    const sJson = await searchRes.json();
 
-    const itadRes = await fetch(url);
-    if (!itadRes.ok) throw new Error(`ITAD API ${itadRes.status}`);
-    const json = await itadRes.json();
+    const nowIso = new Date().toISOString();
+    const results = (sJson.items || [])
+      .filter((it) => it.type === 'app' && classifyBaseGameTitleMatch(it.name, '').ok)
+      .slice(0, 12)
+      .map((it) => {
+        const hasPrice = it.price && typeof it.price.final === 'number';
+        return {
+          appId: String(it.id),
+          title: it.name,
+          image: it.tiny_image || `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${it.id}/header.jpg`,
+          hasPrice,
+          price: hasPrice ? +(it.price.final / 100).toFixed(2) : null,
+          regular: hasPrice ? +(it.price.initial / 100).toFixed(2) : null,
+          currency: it.price?.currency || (country === 'IN' ? 'INR' : 'USD'),
+          url: `https://store.steampowered.com/app/${it.id}/`,
+          verified: hasPrice,
+          verifiedAt: nowIso,
+        };
+      });
 
-    setCached(cacheKey, json, 10 * 60 * 1000);
-    res.json(json);
+    const payload = { query: q, country, results };
+    setCached(cacheKey, payload, 10 * 60 * 1000);
+    res.json(payload);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
 // =====================================================================
-// 3b. REAL-TIME REGIONAL EPIC GAMES PRICING BY TITLE (ITAD v2)
-//     GET /api/epic/price?q=Cyberpunk+2077&country=IN
+// 3. REAL-TIME REGIONAL EPIC GAMES PRICING BY TITLE (ITAD v2 - Base Game Verified)
 // =====================================================================
 app.get('/api/epic/price', async (req, res) => {
   try {
     if (!ITAD_API_KEY) {
-      return res.json({ live: false, note: 'ITAD_API_KEY not configured' });
+      return res.json({ live: false, verified: false, priceStatus: 'unavailable', note: 'ITAD_API_KEY not configured' });
     }
     const q = String(req.query.q || '').trim();
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
     if (!q) return res.status(400).json({ error: 'Missing query parameter q' });
 
-    const cacheKey = `epic_price:${country}:${q.toLowerCase()}`;
+    const cacheKey = `epic_price_v4:${country}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
     const lookupRes = await fetch(
       `https://api.isthereanydeal.com/games/lookup/v1?key=${encodeURIComponent(ITAD_API_KEY)}&title=${encodeURIComponent(q)}`
     );
-    if (!lookupRes.ok) return res.json({ live: false, country });
+    if (!lookupRes.ok) return res.json({ live: false, verified: false, priceStatus: 'unavailable', country });
     const lookupJson = await lookupRes.json();
-    const gameId = lookupJson?.game?.id;
-    if (!gameId) return res.json({ live: false, country });
+    const gameNode = lookupJson?.game;
+    const gameId = gameNode?.id;
+    if (!gameId) return res.json({ live: false, verified: false, priceStatus: 'unavailable', country });
+
+    if (gameNode.type && String(gameNode.type).toLowerCase() !== 'game') {
+      return res.json({
+        live: false,
+        verified: false,
+        priceStatus: 'unavailable',
+        country,
+        rejectedReason: `itad_non_game_type:${gameNode.type}`,
+      });
+    }
+    const titleCheck = classifyBaseGameTitleMatch(gameNode.title || q, q);
+    if (!titleCheck.ok) {
+      return res.json({
+        live: false,
+        verified: false,
+        priceStatus: 'unavailable',
+        country,
+        rejectedReason: titleCheck.reason,
+      });
+    }
 
     const pricesRes = await fetch(
       `https://api.isthereanydeal.com/games/prices/v3?key=${encodeURIComponent(ITAD_API_KEY)}&country=${country}&shops=16`,
@@ -387,16 +876,31 @@ app.get('/api/epic/price', async (req, res) => {
         body: JSON.stringify([gameId]),
       }
     );
-    if (!pricesRes.ok) return res.json({ live: false, country });
+    if (!pricesRes.ok) return res.json({ live: false, verified: false, priceStatus: 'unavailable', country });
     const pricesJson = await pricesRes.json();
     const entry = Array.isArray(pricesJson) ? pricesJson[0] : null;
     const epicDeal = entry?.deals?.find((d) => d.shop?.id === 16) || entry?.deals?.[0];
     if (!epicDeal || typeof epicDeal.price?.amount !== 'number') {
-      return res.json({ live: false, country });
+      return res.json({ live: false, verified: false, priceStatus: 'unavailable', country });
     }
 
+    const regEntry = findVerifiedRegistryEntry({ title: q });
+    const bounds = validatePriceBounds(epicDeal.price.amount, epicDeal.price.currency, regEntry);
+    if (!bounds.ok) {
+      return res.json({ live: false, verified: false, priceStatus: 'unavailable', country, rejectedReason: bounds.reason });
+    }
+
+    const nowIso = new Date().toISOString();
     const payload = {
       live: true,
+      verified: true,
+      priceStatus: 'live',
+      isStandaloneBaseGame: true,
+      productId: gameId,
+      title: gameNode.title || q,
+      edition: titleCheck.edition,
+      format: 'Digital',
+      condition: 'New',
       country,
       price: epicDeal.price.amount,
       regular: epicDeal.regular?.amount ?? epicDeal.price.amount,
@@ -404,32 +908,36 @@ app.get('/api/epic/price', async (req, res) => {
       currency: epicDeal.price.currency,
       historyLow: entry?.historyLow?.all?.amount ?? epicDeal.price.amount,
       url: epicDeal.url || '',
-      fetchedAt: new Date().toISOString(),
+      verifiedAt: nowIso,
+      fetchedAt: nowIso,
     };
 
     setCached(cacheKey, payload, 15 * 60 * 1000);
     res.json(payload);
   } catch (err) {
-    res.json({ live: false, error: err.message });
+    res.json({ live: false, verified: false, priceStatus: 'unavailable', error: err.message });
   }
 });
 
 // =====================================================================
-// 4. REAL-TIME XBOX LIVE PRICING (Microsoft Display Catalog + Auto Lows)
-//    GET /api/xbox/deals?market=IN&count=20&skip=0
+// 4. REAL-TIME XBOX LIVE PRICING (Microsoft Display Catalog — Standalone Game Verified)
 // =====================================================================
 const XBOX_LOCALE_MAP = {
   IN: 'en-in',
   US: 'en-us',
   GB: 'en-gb',
   DE: 'de-de',
+  FR: 'fr-fr',
   CA: 'en-ca',
   AU: 'en-au',
   JP: 'ja-jp',
   BR: 'pt-br',
+  SG: 'en-sg',
+  AE: 'en-ae',
 };
 
-async function parseXboxProduct(product, market = 'IN') {
+async function parseXboxProduct(product, market = 'IN', expectedTitle = '') {
+  const inspection = inspectXboxStandaloneGame(product, expectedTitle);
   const loc = product.LocalizedProperties?.[0] || {};
   const skuAvail = product.DisplaySkuAvailabilities?.[0];
   const purchasable = (skuAvail?.Availabilities || []).find(
@@ -443,8 +951,16 @@ async function parseXboxProduct(product, market = 'IN') {
   const listPrice = priceObj?.ListPrice ?? null;
   const msrp = priceObj?.MSRP ?? listPrice;
   const currency = priceObj?.CurrencyCode || (market === 'IN' ? 'INR' : 'USD');
+
+  const regEntry = findVerifiedRegistryEntry({ bigId: product.ProductId, title: expectedTitle || loc.ProductTitle });
+  const boundsCheck =
+    listPrice !== null ? validatePriceBounds(listPrice, currency, regEntry) : { ok: false, reason: 'no_purchasable_price' };
+
+  const isFullyVerified = Boolean(inspection.ok && listPrice !== null && boundsCheck.ok);
+  const rejectedReason = !inspection.ok ? inspection.reason : !boundsCheck.ok ? boundsCheck.reason : null;
+
   const cut =
-    msrp && listPrice !== null && msrp > listPrice
+    isFullyVerified && msrp && listPrice !== null && msrp > listPrice
       ? Math.round(((msrp - listPrice) / msrp) * 100)
       : 0;
 
@@ -462,31 +978,52 @@ async function parseXboxProduct(product, market = 'IN') {
 
   const locale = XBOX_LOCALE_MAP[market] || 'en-us';
   const slug = encodeURIComponent(
-    (loc.ProductTitle || 'game').toLowerCase().replace(/[^a-z0-9]+/g, '-')
+    (loc.ProductTitle || 'game').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
   );
+  const nowIso = new Date().toISOString();
 
-  const historyLow =
-    listPrice !== null
-      ? await recordConsoleLow(`xbox:${product.ProductId}:${market}`, listPrice, currency)
-      : null;
+  const historyLow = isFullyVerified
+    ? await recordConsoleLow(`xbox:${product.ProductId}:${market}`, listPrice, currency, {
+        verified: true,
+        isStandaloneBaseGame: true,
+        productId: product.ProductId,
+        title: loc.ProductTitle,
+        expectedTitle,
+        edition: inspection.edition,
+        regularAmount: msrp,
+        format: 'Digital',
+        condition: 'New',
+      })
+    : null;
 
   return {
     bigId: product.ProductId,
+    productId: product.ProductId,
     title: loc.ProductTitle || 'Unknown Xbox Title',
     publisher: loc.PublisherName || null,
     image: imageUrl,
-    liveDirect: true,
-    shop: { id: 'xbox', name: 'Xbox Store (Live Direct)' },
-    price: listPrice !== null ? { amount: listPrice, currency } : null,
-    regular: msrp !== null ? { amount: msrp, currency } : null,
+    productKind: product.ProductKind || 'Unknown',
+    isStandaloneBaseGame: isFullyVerified,
+    rejectedReason,
+    matchScore: inspection.ok ? inspection.score : -100,
+    edition: isFullyVerified ? inspection.edition : 'Add-On / Non-Standalone',
+    format: 'Digital',
+    condition: 'New',
+    liveDirect: isFullyVerified,
+    verified: isFullyVerified,
+    priceStatus: isFullyVerified ? 'live' : 'unavailable',
+    shop: { id: 'xbox', name: 'Xbox Store' },
+    price: isFullyVerified ? { amount: listPrice, currency } : null,
+    regular: isFullyVerified && msrp !== null ? { amount: msrp, currency } : null,
     historyLow,
     cut,
     url: `https://www.xbox.com/${locale}/games/store/${slug}/${product.ProductId}`,
-    fetchedAt: new Date().toISOString(),
+    verifiedAt: nowIso,
+    fetchedAt: nowIso,
   };
 }
 
-async function getXboxProducts(bigIds, market = DEFAULT_COUNTRY) {
+async function getXboxProducts(bigIds, market = DEFAULT_COUNTRY, expectedTitle = '') {
   if (!bigIds.length) return [];
   const locale = XBOX_LOCALE_MAP[market] || 'en-us';
   const url = `https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=${bigIds.join(
@@ -495,7 +1032,7 @@ async function getXboxProducts(bigIds, market = DEFAULT_COUNTRY) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Xbox Catalog ${res.status}`);
   const json = await res.json();
-  return Promise.all((json.Products || []).map((p) => parseXboxProduct(p, market)));
+  return Promise.all((json.Products || []).map((p) => parseXboxProduct(p, market, expectedTitle)));
 }
 
 app.get('/api/xbox/deals', async (req, res) => {
@@ -504,7 +1041,7 @@ app.get('/api/xbox/deals', async (req, res) => {
     const count = Math.min(Number(req.query.count) || 20, 40);
     const skip = Number(req.query.skip) || 0;
 
-    const cacheKey = `xbox_deals:${market}:${count}:${skip}`;
+    const cacheKey = `xbox_deals_v4:${market}:${count}:${skip}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
@@ -519,7 +1056,7 @@ app.get('/api/xbox/deals', async (req, res) => {
     const payload = {
       market,
       total: listJson.PagingInfo?.TotalItems || products.length,
-      deals: products.filter((p) => p.price !== null),
+      deals: products.filter((p) => p.isStandaloneBaseGame && p.price !== null),
     };
 
     setCached(cacheKey, payload, 5 * 60 * 1000);
@@ -531,14 +1068,37 @@ app.get('/api/xbox/deals', async (req, res) => {
 
 app.get('/api/xbox/game/:bigId', async (req, res) => {
   try {
-    const bigId = req.params.bigId;
+    const bigId = String(req.params.bigId || '').toUpperCase();
     const market = (req.query.market || DEFAULT_COUNTRY).toUpperCase();
-    const cacheKey = `xbox_game:${bigId}:${market}`;
+    const expectedTitle = String(req.query.title || '').trim();
+    const cacheKey = `xbox_game_v4:${bigId}:${market}:${expectedTitle.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
-    const [product] = await getXboxProducts([bigId], market);
+    if (BLOCKED_XBOX_ADDON_IDS.has(bigId)) {
+      return res.json({
+        bigId,
+        live: false,
+        verified: false,
+        isStandaloneBaseGame: false,
+        priceStatus: 'unavailable',
+        rejectedReason: 'blocked_known_addon_bigid',
+      });
+    }
+
+    const [product] = await getXboxProducts([bigId], market, expectedTitle);
     if (!product) return res.status(404).json({ error: 'Xbox product not found' });
+    if (!product.isStandaloneBaseGame) {
+      return res.json({
+        bigId,
+        title: product.title,
+        live: false,
+        verified: false,
+        isStandaloneBaseGame: false,
+        priceStatus: 'unavailable',
+        rejectedReason: product.rejectedReason,
+      });
+    }
 
     setCached(cacheKey, product, 5 * 60 * 1000);
     res.json(product);
@@ -547,37 +1107,39 @@ app.get('/api/xbox/game/:bigId', async (req, res) => {
   }
 });
 
-// =====================================================================
-// 4b. REAL-TIME XBOX BATCH PRICING (Hydrates AAA Xbox prices in 1 call)
-//     GET /api/xbox/batch?bigIds=9NL3WWNZLZZN,BX3M8L83BBRW&market=IN
-// =====================================================================
 app.get('/api/xbox/batch', async (req, res) => {
   try {
     const market = (req.query.market || DEFAULT_COUNTRY).toUpperCase();
     const bigIds = String(req.query.bigIds || '')
       .split(',')
-      .map((s) => s.trim())
-      .filter((s) => /^[A-Z0-9]{10,16}$/i.test(s))
-      .slice(0, 25);
+      .map((s) => s.trim().toUpperCase())
+      .filter((s) => /^[A-Z0-9]{10,16}$/i.test(s) && !BLOCKED_XBOX_ADDON_IDS.has(s))
+      .slice(0, 35);
 
     if (!bigIds.length) return res.json({ market, prices: {} });
 
-    const cacheKey = `xbox_batch:${market}:${bigIds.sort().join(',')}`;
+    const cacheKey = `xbox_batch_v4:${market}:${bigIds.sort().join(',')}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
     const products = await getXboxProducts(bigIds, market);
     const prices = {};
     for (const p of products) {
-      if (p.price && typeof p.price.amount === 'number') {
+      if (p.isStandaloneBaseGame && p.price && typeof p.price.amount === 'number') {
         prices[p.bigId] = {
+          bigId: p.bigId,
+          productId: p.bigId,
+          title: p.title,
           price: p.price.amount,
           regular: p.regular?.amount ?? p.price.amount,
           cut: p.cut || 0,
           currency: p.price.currency,
           historyLow: p.historyLow?.amount ?? p.price.amount,
+          edition: p.edition,
           url: p.url,
+          verified: true,
           liveDirect: true,
+          verifiedAt: p.verifiedAt,
         };
       }
     }
@@ -590,50 +1152,85 @@ app.get('/api/xbox/batch', async (req, res) => {
   }
 });
 
-// =====================================================================
-// 4c. REAL-TIME XBOX SEARCH BY GAME TITLE (Finds BigID + Live Price)
-//     GET /api/xbox/search?q=Grand+Theft+Auto+VI&market=IN
-// =====================================================================
 app.get('/api/xbox/search', async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();
+    const appId = String(req.query.appId || '').trim();
     const market = (req.query.market || DEFAULT_COUNTRY).toUpperCase();
     if (!q) return res.status(400).json({ error: 'Missing query parameter q' });
 
-    const cacheKey = `xbox_search:${market}:${q.toLowerCase()}`;
+    const cacheKey = `xbox_search_v4:${market}:${appId}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
+    // 1. ALWAYS prioritize permanent verified product ID registry over keyword search!
+    const knownEntry =
+      (appId && VERIFIED_XBOX_BASE_IDS[appId]) ||
+      Object.values(VERIFIED_XBOX_BASE_IDS).find((v) => normalizeGameTitle(v.title) === normalizeGameTitle(q));
+
+    if (knownEntry) {
+      const [verifiedProduct] = await getXboxProducts([knownEntry.bigId], market, q);
+      if (verifiedProduct && verifiedProduct.isStandaloneBaseGame && verifiedProduct.price !== null) {
+        setCached(cacheKey, verifiedProduct, 10 * 60 * 1000);
+        return res.json(verifiedProduct);
+      }
+      // Never fall back to keyword search when a verified product ID exists for this game!
+      return res.json({
+        live: false,
+        verified: false,
+        bigId: knownEntry.bigId,
+        priceStatus: 'unavailable',
+        market,
+        rejectedReason: verifiedProduct?.rejectedReason || 'verified_product_unavailable_in_market',
+      });
+    }
+
+    // 2. Keyword search ONLY for unmapped titles, requiring high-confidence exact title & edition match
     const locale = XBOX_LOCALE_MAP[market] || 'en-us';
     const suggestUrl = `https://displaycatalog.mp.microsoft.com/v7.0/productFamilies/Games/products?query=${encodeURIComponent(
       q
-    )}&market=${market}&languages=${locale}&top=5`;
+    )}&market=${market}&languages=${locale}&top=15`;
     const suggestRes = await fetch(suggestUrl);
-    let bigId = null;
+    let candidateIds = [];
 
     if (suggestRes.ok) {
       const sJson = await suggestRes.json();
-      const first = (sJson.Products || []).find((p) => p.ProductId);
-      if (first) bigId = first.ProductId;
+      candidateIds = (sJson.Products || [])
+        .map((p) => String(p.ProductId || '').toUpperCase())
+        .filter((id) => id && !BLOCKED_XBOX_ADDON_IDS.has(id));
     }
 
-    if (!bigId) {
-      return res.json({ live: false, market, error: 'No matching Xbox product found' });
+    if (!candidateIds.length) {
+      return res.json({ live: false, verified: false, priceStatus: 'unavailable', market, error: 'No matching Xbox product found' });
     }
 
-    const [product] = await getXboxProducts([bigId], market);
-    if (!product) return res.json({ live: false, market });
+    const evaluated = await getXboxProducts(candidateIds, market, q);
+    // NEVER select the cheapest search result unless its exact product identity and edition are verified (matchScore >= 75)
+    const validStandalone = evaluated
+      .filter((p) => p.isStandaloneBaseGame && p.price !== null && p.matchScore >= 75 && p.edition === 'Standard Edition')
+      .sort((a, b) => b.matchScore - a.matchScore);
 
-    setCached(cacheKey, product, 10 * 60 * 1000);
-    res.json(product);
+    if (!validStandalone.length) {
+      return res.json({
+        live: false,
+        verified: false,
+        priceStatus: 'unavailable',
+        market,
+        rejectedCandidates: evaluated.map((p) => ({ bigId: p.bigId, title: p.title, reason: p.rejectedReason })),
+        error: 'No high-confidence standalone base game matched on Xbox Store',
+      });
+    }
+
+    const best = validStandalone[0];
+    setCached(cacheKey, best, 10 * 60 * 1000);
+    res.json(best);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
 // =====================================================================
-// 4d. REAL-TIME PLAYSTATION STORE PRICE LOOKUP (Independent from Xbox)
-//     GET /api/ps/price?q=Grand+Theft+Auto+VI&country=IN
+// 4d. REAL-TIME PLAYSTATION STORE PRICE LOOKUP (Strictly Excludes Add-Ons/DLC)
 // =====================================================================
 const PS_LOCALE_MAP = {
   IN: { locale: 'en-in', currency: 'INR' },
@@ -649,20 +1246,40 @@ const PS_LOCALE_MAP = {
   AE: { locale: 'en-ae', currency: 'AED' },
 };
 
+const PS_BLOCKED_CLASSIFICATIONS = new Set([
+  'ADD_ON',
+  'ADD-ON',
+  'LEVEL',
+  'COSTUME',
+  'ITEM',
+  'VIRTUAL_CURRENCY',
+  'DEMO',
+  'SOUNDTRACK',
+  'AVATAR',
+  'THEME',
+  'MAP',
+  'WEAPON',
+  'SEASON_PASS',
+  'CHARACTER',
+  'VEHICLE',
+  'PACK',
+  'EPISODE',
+  'TRIAL',
+]);
+
 app.get('/api/ps/price', async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
     if (!q) return res.status(400).json({ error: 'Missing query parameter q' });
 
-    const cacheKey = `ps_price:${country}:${q.toLowerCase()}`;
+    const cacheKey = `ps_price_v4:${country}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
     const psCfg = PS_LOCALE_MAP[country] || PS_LOCALE_MAP.US;
     const searchUrl = `https://store.playstation.com/${psCfg.locale}/search/${encodeURIComponent(q)}`;
 
-    // Fetch Sony Store public search page HTML & extract embedded __NEXT_DATA__ pricing JSON
     const psRes = await fetch(searchUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
@@ -671,35 +1288,18 @@ app.get('/api/ps/price', async (req, res) => {
     });
 
     if (!psRes.ok) {
-      return res.json({ live: false, country, url: searchUrl });
+      return res.json({ live: false, verified: false, priceStatus: 'unavailable', country, url: searchUrl });
     }
 
     const html = await psRes.text();
     const nextDataMatch = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
     if (!nextDataMatch) {
-      return res.json({ live: false, country, url: searchUrl });
+      return res.json({ live: false, verified: false, priceStatus: 'unavailable', country, url: searchUrl });
     }
 
     const nextData = JSON.parse(nextDataMatch[1]);
     const apolloState = nextData?.props?.apolloState || {};
-    const qLower = q.toLowerCase();
-
-    // Find best matching Game product node with a valid price object
-    let bestProduct = null;
-    for (const [k, val] of Object.entries(apolloState)) {
-      if (!k.startsWith('Product:') || !val || !val.name) continue;
-      const nameLower = String(val.name).toLowerCase();
-      if (!nameLower.includes(qLower.split(' ')[0])) continue;
-      const priceRef = val.price?.__ref ? apolloState[val.price.__ref] : val.price;
-      if (priceRef && priceRef.discountedPrice) {
-        bestProduct = { prod: val, price: priceRef };
-        if (nameLower === qLower || nameLower.startsWith(qLower)) break;
-      }
-    }
-
-    if (!bestProduct) {
-      return res.json({ live: false, country, url: searchUrl });
-    }
+    const regEntry = findVerifiedRegistryEntry({ title: q });
 
     const parseMoney = (str) => {
       if (!str) return null;
@@ -708,22 +1308,72 @@ app.get('/api/ps/price', async (req, res) => {
       return Number.isFinite(num) ? num : null;
     };
 
-    const priceVal = parseMoney(bestProduct.price.discountedPrice);
-    const regularVal = parseMoney(bestProduct.price.basePrice) ?? priceVal;
+    const candidates = [];
+    for (const [k, val] of Object.entries(apolloState)) {
+      if (!k.startsWith('Product:') || !val || !val.name) continue;
+
+      const classification = String(
+        val.storeDisplayClassification || val.localizedStoreDisplayClassification || val.productType || ''
+      )
+        .toUpperCase()
+        .replace(/\s+/g, '_');
+
+      if (classification && PS_BLOCKED_CLASSIFICATIONS.has(classification)) {
+        continue;
+      }
+
+      const titleCheck = classifyBaseGameTitleMatch(val.name, q);
+      if (!titleCheck.ok || titleCheck.score < 70) continue;
+
+      const priceRef = val.price?.__ref ? apolloState[val.price.__ref] : val.price;
+      if (!priceRef || !priceRef.discountedPrice) continue;
+
+      const priceVal = parseMoney(priceRef.discountedPrice);
+      const regularVal = parseMoney(priceRef.basePrice) ?? priceVal;
+      if (priceVal === null) continue;
+
+      const boundsCheck = validatePriceBounds(priceVal, psCfg.currency, regEntry);
+      if (!boundsCheck.ok) continue;
+
+      let score = titleCheck.score;
+      if (classification === 'FULL_GAME') score += 30;
+      else if (classification === 'PREMIUM_EDITION' || classification === 'GAME_BUNDLE') score -= 15;
+
+      candidates.push({
+        prod: val,
+        priceVal,
+        regularVal,
+        classification: classification || 'FULL_GAME',
+        edition: titleCheck.edition,
+        score,
+      });
+    }
+
+    candidates.sort((a, b) => b.score - a.score);
+    const bestProduct = candidates[0];
+
+    if (!bestProduct) {
+      return res.json({ live: false, verified: false, priceStatus: 'unavailable', country, url: searchUrl });
+    }
+
+    const { priceVal, regularVal } = bestProduct;
     const cut =
       regularVal && priceVal !== null && regularVal > priceVal
         ? Math.round(((regularVal - priceVal) / regularVal) * 100)
         : 0;
 
-    if (priceVal === null) {
-      return res.json({ live: false, country, url: searchUrl });
-    }
-
-    const lowRec = await recordConsoleLow(
-      `ps:${country}:${qLower}`,
-      priceVal,
-      psCfg.currency
-    );
+    const nowIso = new Date().toISOString();
+    const lowRec = await recordConsoleLow(`ps:${country}:${q.toLowerCase()}`, priceVal, psCfg.currency, {
+      verified: true,
+      isStandaloneBaseGame: true,
+      productId: bestProduct.prod.id || null,
+      title: bestProduct.prod.name,
+      expectedTitle: q,
+      edition: bestProduct.edition,
+      regularAmount: regularVal,
+      format: 'Digital',
+      condition: 'New',
+    });
 
     const productUrl = bestProduct.prod.id
       ? `https://store.playstation.com/${psCfg.locale}/product/${bestProduct.prod.id}`
@@ -731,6 +1381,14 @@ app.get('/api/ps/price', async (req, res) => {
 
     const payload = {
       live: true,
+      verified: true,
+      priceStatus: 'live',
+      isStandaloneBaseGame: true,
+      productId: bestProduct.prod.id || null,
+      classification: bestProduct.classification,
+      edition: bestProduct.edition,
+      format: 'Digital',
+      condition: 'New',
       country,
       title: bestProduct.prod.name,
       price: priceVal,
@@ -739,20 +1397,22 @@ app.get('/api/ps/price', async (req, res) => {
       currency: psCfg.currency,
       historyLow: lowRec?.amount ?? priceVal,
       url: productUrl,
-      fetchedAt: new Date().toISOString(),
+      verifiedAt: nowIso,
+      fetchedAt: nowIso,
     };
 
     setCached(cacheKey, payload, 15 * 60 * 1000);
     res.json(payload);
   } catch (err) {
-    res.json({ live: false, error: err.message });
+    res.json({ live: false, verified: false, priceStatus: 'unavailable', error: err.message });
   }
 });
 
 // =====================================================================
-// 5. REAL-TIME PHYSICAL DISC PRICES (Amazon.in, Flipkart & Global Stores)
-//    GET /api/physical/prices?q=Cyberpunk+2077&country=IN
-//    Powered by SerpApi Google Shopping (set SERPAPI_KEY in .env)
+// 5. REAL-TIME PHYSICAL DISC PRICES
+//    - Strict Authorized Retailer Allowlist per Country
+//    - Explicit Grey-Market & Pre-Owned Separation (Blocks Cashify ₹799 & Ubuy ₹1,91,032!)
+//    - MSRP Price Sanity Bounds
 // =====================================================================
 const GOOGLE_DOMAIN_BY_COUNTRY = {
   IN: { domain: 'google.co.in', gl: 'in', hl: 'en', currency: 'INR' },
@@ -767,28 +1427,104 @@ const GOOGLE_DOMAIN_BY_COUNTRY = {
   AE: { domain: 'google.ae', gl: 'ae', hl: 'en', currency: 'AED' },
 };
 
-const TRUSTED_PHYSICAL_STORES = [
-  'amazon',
-  'flipkart',
-  'games the shop',
-  'gamestheshop',
-  'best buy',
-  'gamestop',
-  'walmart',
-  'target',
-  'game',
-  'argos',
-  'currys',
-  'mediamarkt',
-  'saturn',
-  'fnac',
-  'jb hi-fi',
-  'eb games',
-  'yodobashi',
-  'mercado livre',
-  'qisahn',
-  'geekay',
+const AUTHORIZED_NEW_PHYSICAL_STORES = {
+  IN: ['amazon.in', 'amazon', 'flipkart', 'games the shop', 'gamestheshop', 'mx2games', 'mcube games', 'mcube'],
+  US: ['amazon.com', 'amazon', 'best buy', 'gamestop', 'walmart', 'target'],
+  GB: ['amazon.co.uk', 'amazon', 'argos', 'currys', 'game'],
+  DEFAULT: ['amazon', 'best buy', 'gamestop', 'walmart', 'target', 'argos', 'currys', 'mediamarkt', 'saturn', 'fnac', 'jb hi-fi', 'eb games', 'yodobashi', 'qisahn', 'geekay'],
+};
+
+const BLOCKED_GREYMARKET_PHYSICAL_STORES = [
+  'ubuy',
+  'desertcart',
+  'ebay',
+  'etsy',
+  'olx',
+  'quikr',
+  'indiamart',
+  'alibaba',
+  'aliexpress',
+  'wish',
+  'dhgate',
+  'g2a',
+  'eneba',
+  'cdkeys',
+  'kinguin',
+  'plati',
 ];
+
+const PREOWNED_ONLY_STORES = ['cashify', 'gameloot', 'gamenation', 'cex'];
+
+function inspectPhysicalListing(item, expectedTitle, country = 'IN', currency = 'INR') {
+  const title = String(item?.title || '').trim();
+  const source = String(item?.source || '').trim();
+  const lowerSource = source.toLowerCase();
+  const fullText = `${title} ${(item?.extensions || []).join(' ')} ${item?.second_hand_condition || ''}`;
+  const priceVal = Number(item?.extracted_price);
+
+  if (!title || !source || !Number.isFinite(priceVal) || priceVal <= 0) {
+    return { ok: false, reason: 'missing_fields' };
+  }
+
+  // 1. Block grey-market importers & scalpers (e.g. Ubuy ₹1,91,032, Desertcart, eBay)
+  if (BLOCKED_GREYMARKET_PHYSICAL_STORES.some((b) => lowerSource.includes(b))) {
+    return { ok: false, reason: `blocked_greymarket_store:${source}` };
+  }
+
+  // 2. Reject accessories, posters, merchandise, replacement cases, digital codes & DLCs
+  for (const rx of PHYSICAL_REJECT_PATTERNS) {
+    if (rx.test(title) && !rx.test(expectedTitle)) {
+      return { ok: false, reason: `rejected_non_disc:${rx.source}` };
+    }
+  }
+
+  // 3. Require high-confidence standalone base-game title match (including sequel number)
+  const titleCheck = classifyBaseGameTitleMatch(title, expectedTitle);
+  if (!titleCheck.ok || titleCheck.score < 70) {
+    return { ok: false, reason: `title_mismatch:${titleCheck.reason}` };
+  }
+
+  // 4. Require console physical disc platform indicator
+  const hasConsoleIndicator = /\b(ps5|ps4|playstation|xbox|series\s*x|nintendo|switch|disc|standard\s+edition)\b/i.test(title);
+  if (!hasConsoleIndicator) {
+    return { ok: false, reason: 'missing_console_disc_indicator' };
+  }
+
+  // 5. Enforce verified price bounds against registry (blocks Cashify ₹799 & Ubuy ₹1,91,032!)
+  const regEntry = findVerifiedRegistryEntry({ title: expectedTitle });
+  const boundsCheck = validatePriceBounds(priceVal, currency, regEntry);
+  if (!boundsCheck.ok) {
+    return { ok: false, reason: `physical_price_out_of_bounds:${boundsCheck.reason}` };
+  }
+
+  // 6. Classify Pre-Owned vs New strictly
+  const isPreOwnedStore = PREOWNED_ONLY_STORES.some((s) => lowerSource.includes(s));
+  const isPreOwned =
+    Boolean(item.second_hand_condition) ||
+    PREOWNED_PATTERNS.some((rx) => rx.test(fullText)) ||
+    isPreOwnedStore;
+
+  if (!isPreOwned) {
+    const allowedList = AUTHORIZED_NEW_PHYSICAL_STORES[country] || AUTHORIZED_NEW_PHYSICAL_STORES.DEFAULT;
+    const isAuthorizedNew = allowedList.some((a) => lowerSource.includes(a));
+    if (!isAuthorizedNew) {
+      return { ok: false, reason: `unverified_new_retailer:${source}` };
+    }
+  }
+
+  const platform = /xbox/i.test(title)
+    ? 'Xbox Series X Disc'
+    : /ps4/i.test(title) && !/ps5/i.test(title)
+      ? 'PS4 Physical Disc'
+      : 'PS5 Physical Disc';
+
+  return {
+    ok: true,
+    condition: isPreOwned ? 'Pre-Owned' : 'New',
+    edition: titleCheck.edition,
+    platform,
+  };
+}
 
 app.get('/api/physical/prices', async (req, res) => {
   try {
@@ -799,18 +1535,22 @@ app.get('/api/physical/prices', async (req, res) => {
     if (!SERPAPI_KEY) {
       return res.json({
         live: false,
+        verified: false,
+        priceStatus: 'unavailable',
         country,
         offers: [],
-        note: 'Add SERPAPI_KEY to .env to enable live Amazon/Flipkart/Global physical disc prices.',
+        newOffers: [],
+        preOwnedOffers: [],
+        note: 'SERPAPI_KEY not configured — physical disc prices unavailable.',
       });
     }
 
-    const cacheKey = `physical:${country}:${q.toLowerCase()}`;
+    const cacheKey = `physical_v4:${country}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
     const gCfg = GOOGLE_DOMAIN_BY_COUNTRY[country] || GOOGLE_DOMAIN_BY_COUNTRY.US;
-    const searchQuery = `${q} PS5 OR Xbox game disc`;
+    const searchQuery = `"${q}" PS5 OR "Xbox Series X" game disc`;
     const url = `https://serpapi.com/search.json?engine=google_shopping&q=${encodeURIComponent(
       searchQuery
     )}&google_domain=${gCfg.domain}&gl=${gCfg.gl}&hl=${gCfg.hl}&api_key=${encodeURIComponent(SERPAPI_KEY)}`;
@@ -819,49 +1559,240 @@ app.get('/api/physical/prices', async (req, res) => {
     if (!serpRes.ok) throw new Error(`SerpApi ${serpRes.status}`);
     const json = await serpRes.json();
 
-    const seenRetailers = new Set();
-    const offers = [];
+    const seenKeys = new Set();
+    const newOffers = [];
+    const preOwnedOffers = [];
+    const nowIso = new Date().toISOString();
 
     for (const item of json.shopping_results || []) {
       const source = String(item.source || '').trim();
       const lowerSource = source.toLowerCase();
       const priceVal = Number(item.extracted_price);
-      if (!source || !Number.isFinite(priceVal) || priceVal <= 0) continue;
 
-      // Prefer recognized physical retailers and keep the cheapest listing per store
-      const isTrusted = TRUSTED_PHYSICAL_STORES.some((s) => lowerSource.includes(s));
-      if (!isTrusted && offers.length >= 3) continue;
-      if (seenRetailers.has(lowerSource)) continue;
-      seenRetailers.add(lowerSource);
+      const inspection = inspectPhysicalListing(item, q, country, gCfg.currency);
+      if (!inspection.ok) continue;
 
-      const lowRec = await recordConsoleLow(
-        `disc:${country}:${q.toLowerCase()}:${lowerSource}`,
-        priceVal,
-        gCfg.currency
-      );
+      const dedupeKey = `${lowerSource}:${inspection.condition}:${inspection.platform}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
 
-      offers.push({
+      const regularPrice = Number(item.extracted_old_price) || priceVal;
+      let lowAmount = null;
+
+      if (inspection.condition === 'New') {
+        const lowRec = await recordConsoleLow(
+          `disc:${country}:${q.toLowerCase()}:${lowerSource}`,
+          priceVal,
+          gCfg.currency,
+          {
+            verified: true,
+            isStandaloneBaseGame: true,
+            title: item.title,
+            expectedTitle: q,
+            edition: inspection.edition,
+            regularAmount: regularPrice,
+            format: 'Physical Disc',
+            condition: 'New',
+          }
+        );
+        lowAmount = lowRec?.amount || priceVal;
+      }
+
+      const offer = {
         retailer: source,
         title: item.title,
+        edition: inspection.edition,
+        format: 'Physical Disc',
+        platformFormat: inspection.platform,
+        condition: inspection.condition,
         price: priceVal,
-        regular: Number(item.extracted_old_price) || priceVal,
-        historyLow: lowRec?.amount || priceVal,
+        regular: regularPrice,
+        historyLow: lowAmount,
         currency: gCfg.currency,
-        delivery: item.delivery || item.extensions?.join(' • ') || 'Live Retail Listing',
-        format: /xbox/i.test(item.title || '') ? 'Xbox Series X Disc' : 'PS5 Physical Disc',
+        delivery: item.delivery || item.extensions?.join(' • ') || (inspection.condition === 'Pre-Owned' ? 'Pre-Owned Disc' : 'New Sealed Disc'),
         url: item.product_link || item.link,
-        fetchedAt: new Date().toISOString(),
-      });
+        verified: true,
+        priceStatus: 'live',
+        verifiedAt: nowIso,
+        fetchedAt: nowIso,
+      };
 
-      if (offers.length >= 6) break;
+      if (inspection.condition === 'New') newOffers.push(offer);
+      else preOwnedOffers.push(offer);
+
+      if (newOffers.length >= 5 && preOwnedOffers.length >= 3) break;
     }
 
-    // Sort cheapest website first so distinct retailer prices stand out immediately
-    offers.sort((a, b) => a.price - b.price);
+    newOffers.sort((a, b) => a.price - b.price);
+    preOwnedOffers.sort((a, b) => a.price - b.price);
+    const offers = [...newOffers, ...preOwnedOffers];
 
-    const payload = { live: offers.length > 0, country, offers };
-    setCached(cacheKey, payload, 30 * 60 * 1000); // 30-minute cache to conserve API credits
+    const payload = {
+      live: offers.length > 0,
+      verified: offers.length > 0,
+      priceStatus: offers.length > 0 ? 'live' : 'unavailable',
+      country,
+      newOffers,
+      preOwnedOffers,
+      offers,
+      verifiedAt: nowIso,
+    };
+    setCached(cacheKey, payload, 30 * 60 * 1000);
     res.json(payload);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// =====================================================================
+// 5a. UNIFIED CATALOG LIVE PRICES ENDPOINT (Used by Homepage, SEO Pages & Popups)
+//     GET /api/catalog/live-prices?country=IN
+// =====================================================================
+app.get('/api/catalog/live-prices', async (req, res) => {
+  try {
+    const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
+    const cacheKey = `catalog_live_v4:${country}`;
+    const cached = getCached(cacheKey);
+    if (cached) return res.json(cached);
+
+    const steamIds = VERIFIED_PRODUCT_REGISTRY.map((e) => e.steamAppId).filter(Boolean);
+    const xboxIds = VERIFIED_PRODUCT_REGISTRY.map((e) => e.xboxBigId).filter(Boolean);
+    const nowIso = new Date().toISOString();
+
+    const [steamJson, xboxProducts] = await Promise.all([
+      fetch(`https://store.steampowered.com/api/appdetails?appids=${steamIds.join(',')}&cc=${encodeURIComponent(country)}&filters=price_overview`)
+        .then((r) => (r.ok ? r.json() : {}))
+        .catch(() => ({})),
+      getXboxProducts(xboxIds, country).catch(() => []),
+    ]);
+
+    const xboxByBigId = new Map(xboxProducts.filter((p) => p.isStandaloneBaseGame && p.price).map((p) => [p.bigId, p]));
+    const bySlug = {};
+
+    for (const entry of VERIFIED_PRODUCT_REGISTRY) {
+      const stores = {};
+      const sPo = entry.steamAppId && steamJson?.[entry.steamAppId]?.success ? steamJson[entry.steamAppId]?.data?.price_overview : null;
+      if (sPo && typeof sPo.final === 'number') {
+        const sPrice = +(sPo.final / 100).toFixed(2);
+        const sReg = +(sPo.initial / 100).toFixed(2) || sPrice;
+        if (validatePriceBounds(sPrice, sPo.currency, entry).ok) {
+          stores.steam = {
+            productId: entry.steamAppId,
+            price: sPrice,
+            regular: sReg,
+            cut: sPo.discount_percent || 0,
+            currency: sPo.currency,
+            url: `https://store.steampowered.com/app/${entry.steamAppId}/`,
+            verified: true,
+            liveDirect: true,
+            verifiedAt: nowIso,
+          };
+        }
+      }
+
+      if (entry.xboxBigId && xboxByBigId.has(entry.xboxBigId)) {
+        const xp = xboxByBigId.get(entry.xboxBigId);
+        stores.xbox = {
+          productId: xp.bigId,
+          bigId: xp.bigId,
+          price: xp.price.amount,
+          regular: xp.regular?.amount ?? xp.price.amount,
+          cut: xp.cut || 0,
+          currency: xp.price.currency,
+          historyLow: xp.historyLow?.amount ?? xp.price.amount,
+          url: xp.url,
+          verified: true,
+          liveDirect: true,
+          verifiedAt: xp.verifiedAt || nowIso,
+        };
+      }
+
+      bySlug[entry.slug] = {
+        slug: entry.slug,
+        title: entry.title,
+        steamAppId: entry.steamAppId,
+        xboxBigId: entry.xboxBigId,
+        stores,
+      };
+    }
+
+    const payload = {
+      country,
+      buildVersion: BUILD_VERSION,
+      verifiedAt: nowIso,
+      bySlug,
+    };
+    setCached(cacheKey, payload, 5 * 60 * 1000);
+    res.json(payload);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// =====================================================================
+// 5b. HISTORICAL RECORD AUDIT & LIVE CATALOG VERIFICATION ENDPOINTS
+// =====================================================================
+app.get('/api/audit/lows', async (req, res) => {
+  const report = await auditAndSanitizeConsoleLows(false);
+  res.json({ buildVersion: BUILD_VERSION, ...report });
+});
+
+app.post('/api/audit/lows', async (req, res) => {
+  const apply = req.query.apply === '1' || req.query.apply === 'true';
+  const report = await auditAndSanitizeConsoleLows(apply);
+  res.json({ buildVersion: BUILD_VERSION, ...report });
+});
+
+app.get('/api/audit/verify-catalog', async (req, res) => {
+  try {
+    const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
+    const sampleGames = VERIFIED_PRODUCT_REGISTRY.slice(0, 22);
+
+    const xboxIds = sampleGames.map((g) => g.xboxBigId).filter(Boolean);
+    const steamIds = sampleGames.map((g) => g.steamAppId).filter(Boolean);
+
+    const [xboxProds, steamRes] = await Promise.all([
+      getXboxProducts(xboxIds, country),
+      fetch(`https://store.steampowered.com/api/appdetails?appids=${steamIds.join(',')}&cc=${country}&filters=price_overview`)
+        .then((r) => (r.ok ? r.json() : {}))
+        .catch(() => ({})),
+    ]);
+
+    const xboxById = new Map(xboxProds.map((p) => [p.bigId, p]));
+    const results = sampleGames.map((g) => {
+      const sPo = steamRes?.[g.steamAppId]?.data?.price_overview || null;
+      const xProd = g.xboxBigId ? xboxById.get(g.xboxBigId) : null;
+      return {
+        title: g.title,
+        slug: g.slug,
+        steam: sPo
+          ? { verified: true, productId: g.steamAppId, price: +(sPo.final / 100).toFixed(2), regular: +(sPo.initial / 100).toFixed(2), currency: sPo.currency }
+          : { verified: false, priceStatus: 'unavailable' },
+        xbox: g.xboxBigId
+          ? xProd && xProd.isStandaloneBaseGame && xProd.price
+            ? { verified: true, bigId: xProd.bigId, matchedTitle: xProd.title, edition: xProd.edition, price: xProd.price.amount, regular: xProd.regular?.amount, currency: xProd.price.currency, url: xProd.url }
+            : { verified: false, priceStatus: 'unavailable', rejectedReason: xProd?.rejectedReason || 'not_found' }
+          : { notAvailableOnPlatform: true },
+      };
+    });
+
+    const dlcGuardPassed =
+      BLOCKED_XBOX_ADDON_IDS.has('9N5MDNHB2L6S') &&
+      !classifyBaseGameTitleMatch('Resident Evil Requiem - Deluxe Kit', 'Resident Evil Requiem').ok;
+
+    const physicalGuardPassed =
+      !inspectPhysicalListing({ title: 'Resident Evil Requiem PS5', source: 'Cashify', extracted_price: 799 }, 'Resident Evil Requiem', 'IN', 'INR').ok &&
+      !inspectPhysicalListing({ title: 'Resident Evil Requiem PS5', source: 'Ubuy India', extracted_price: 191032 }, 'Resident Evil Requiem', 'IN', 'INR').ok;
+
+    res.json({
+      buildVersion: BUILD_VERSION,
+      country,
+      auditedAt: new Date().toISOString(),
+      testedCount: results.length,
+      residentEvilRequiemDlcBlocked: dlcGuardPassed,
+      cashifyAndUbuyOutliersBlocked: physicalGuardPassed,
+      results,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -897,10 +1828,6 @@ app.delete('/api/alerts', (req, res) => {
 // =====================================================================
 loadConsoleLows().then(() => {
   app.listen(PORT, () => {
-    console.log(`GamePulse Unified Backend running on http://localhost:${PORT}`);
-    console.log(`  - Steam Batch Live Pricing:   GET /api/steam/batch?appids=1091500,1245620&country=${DEFAULT_COUNTRY}`);
-    console.log(`  - Xbox Batch Live Pricing:    GET /api/xbox/batch?bigIds=9NL3WWNZLZZN,BX3M8L83BBRW&market=${DEFAULT_COUNTRY}`);
-    console.log(`  - PlayStation Live Pricing:   GET /api/ps/price?q=Grand+Theft+Auto+VI&country=${DEFAULT_COUNTRY}`);
-    console.log(`  - Live Physical Disc Prices:  GET /api/physical/prices?q=Grand+Theft+Auto+VI&country=${DEFAULT_COUNTRY}`);
+    console.log(`GamePulse Unified Backend (${BUILD_VERSION}) running on http://localhost:${PORT}`);
   });
 });
