@@ -1,6 +1,6 @@
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
- * Build: v2026.12.16-xbox-r10
+ * Build: v2026.12.16-steam-r11
  * ----------------------------------------------------------------
  * Features:
  *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Concept ID & Regional Product IDs)
@@ -65,7 +65,7 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
-const BUILD_VERSION = 'v2026.12.16-xbox-r10';
+const BUILD_VERSION = 'v2026.12.16-steam-r11';
 
 // =====================================================================
 // In-Memory TTL Cache (v8 — purged on restart & validated on read/write)
@@ -791,12 +791,832 @@ async function recordConsoleLow(key, priceAmount, currency, meta = {}) {
 // =====================================================================
 // Health Check
 // =====================================================================
+// Steam discovery stays separate from the curated cross-store registry.
+const STEAM_API_KEY = String(process.env.STEAM_API_KEY||'').trim();
+const STEAM_START = [
+  ["5246700", "Defilade", "f458f42ddd411d9afcea778648d79fbbeff4a6b2/capsule_231x87.jpg"],
+  ["2694490", "Path of Exile 2", "1045360d7ccbcaf236ca2e662786ec537f4b965f/capsule_231x87.jpg"],
+  ["553850", "HELLDIVERS™ 2", "b41b03181a0096d843e733f3eaac875bf5bba643/capsule_231x87.jpg"],
+  ["3393110", "AION 2", "50275f9ab2067b40475999a7274274a1c98532fb/capsule_231x87.jpg"],
+  ["216150", "MapleStory", "9c08427313c517368c4da57530fe59f552bd97b8/capsule_231x87.jpg"],
+  ["730", "Counter-Strike 2", "942c04efaa5bc87afb6f2a97dbf17ac614c8a84d/capsule_231x87.jpg"],
+  ["230410", "Warframe", "40ee36cd6314c7e810bf211722a8486f959a6705/capsule_231x87.jpg"],
+  ["2767030", "Marvel Rivals", "642aef5f7b0db415751d85368dc907949f4a48f7/capsule_231x87_alt_assets_11.jpg"],
+  ["359550", "Tom Clancy's Rainbow Six Siege", "7b611a3e72d5c1b57b9cc08c19ce79e1a79aba15/capsule_231x87_alt_assets_30.jpg"],
+  ["2357570", "Overwatch®", "2e30fae166db03e4ca0ead19e03c02515d5b8001/capsule_231x87_alt_assets_24.jpg"],
+  ["4262460", "ROB RUN", "0cef00dbfabf5f15adbf8b18e84cc8ef53dce963/capsule_231x87.jpg"],
+  ["1172470", "Apex Legends™", "9fbf2ae1cf580d02297a15b2bc9bf3f5b4ad7701/capsule_231x87.jpg"],
+  ["5275590", "Dirt Town", "4b6066e0bd584f3e24711e3f3910f18bf3964b27/capsule_231x87.jpg"],
+  ["2272360", "Warhammer 40,000: Dawn of War IV", "58655009cee15d3af27c68a064a7a351853fea0b/capsule_231x87.jpg"],
+  ["3065800", "Marathon", "689a11a57ed64d153582682a6bcab1fbfb9e7e19/capsule_231x87.jpg"],
+  ["236390", "War Thunder", "cbe7a72e9f1e416e9f433a8fba7ca6625831047f/capsule_231x87.jpg"],
+  ["3156770", "Witchfire", "8534175074606b4c36191d3446d10d5e377dc6c3/capsule_231x87.jpg"],
+  ["2288340", "ACE COMBAT 8: WINGS OF THEVE", "f72b0d0ef7d7beed96998f1ac0bdfb788a01845f/capsule_231x87.jpg"],
+  ["381210", "Dead by Daylight", "capsule_231x87.jpg"],
+  ["1888160", "ARMORED CORE™ VI FIRES OF RUBICON™", "capsule_231x87.jpg"],
+  ["4150720", "Drunken Goddess Reflux", "91de414170ea29202f38dbd457daa8616b779518/capsule_231x87.jpg"],
+  ["3585490", "Standard Procedures", "c8b9465be6bfafb04508483a57dee42696e4efd1/capsule_231x87.jpg"],
+  ["39210", "FINAL FANTASY XIV Online", "2e45b2f419d0beed57ba1ff1d80a13d31f947d54/capsule_231x87.jpg"],
+  ["270880", "American Truck Simulator", "8809b200b3ebdd7fbcdbfdbe6c8f91b2c0ce93df/capsule_231x87.jpg"],
+  ["4435490", "Call of Duty®: Modern Warfare® 4", "50d218e79ead2650bc6b7360995cc8dd3fbe2c29/capsule_231x87.jpg"],
+  ["3797790", "Abyssal Lapidary", "69bee58f08475dbc59172fde51850c1eb5662a23/capsule_231x87.jpg"],
+  ["3764200", "Resident Evil Requiem", "64f506b9b6210df6055136e7017f2082957e5b22/capsule_231x87.jpg"],
+  ["2399830", "ARK: Survival Ascended", "dce348bb9faef2c1973d04aa8a87bff18e29699b/capsule_231x87.jpg"],
+  ["1149460", "ICARUS", "a28c2bdd92b1f282815ad66a7beb41b175ae244c/capsule_231x87.jpg"],
+  ["1286830", "STAR WARS™: The Old Republic™", "capsule_231x87.jpg"],
+  ["252490", "Rust", "21aac0b6e20e1ba12f635e7deb730e32a51afbd5/capsule_231x87.jpg"],
+  ["3768760", "007 First Light", "3011880540e82c06fcca2226453210e713041d18/capsule_231x87_alt_assets_6.jpg"],
+  ["1799840", "Queen's Domain", "a6f01f7863ee0be19fa710061f41799b84c1f371/capsule_231x87.jpg"],
+  ["1151340", "Fallout 76", "d827784a61faee53c2dc56a659f9180d355ec456/capsule_231x87.jpg"],
+  ["3216520", "Sandcastle", "f79efaa7df72512532f4cb89c976a7cefd5ed172/capsule_231x87.jpg"],
+  ["3940610", "EA SPORTS™ Madden NFL 27", "2db4e6d46f6a657c67d41482e1bdef48cc007473/capsule_231x87_alt_assets_1.jpg"],
+  ["1361210", "Warhammer 40,000: Darktide", "1e259fa569483fd9b39fc72ca09d6a141a390aeb/capsule_231x87_alt_assets_22.jpg"],
+  ["552990", "World of Warships", "a92f4c1487f8d01d26dda290f101ef5eac57d162/capsule_231x87.jpg"],
+  ["2246340", "Monster Hunter Wilds", "970508d58e4f11f6f9ff3e2921b7eec558a50af8/capsule_231x87.jpg"],
+  ["4356430", "NBA 2K27", "92d7aa92bafdd80d200ef25467a3680cf525836a/capsule_231x87.jpg"],
+  ["2406770", "Bodycam", "2bc46dcf375a61a0a5626bc96aaf09e32436e8cd/capsule_231x87.jpg"],
+  ["3224770", "Umamusume: Pretty Derby", "8ec1b9ecbdf9af10a1c21aaf1b2a2f3be58bf097/capsule_231x87.jpg"],
+  ["3357650", "PRAGMATA", "3e7cf55cf72a980ac94cf45d4212e8f0cb566f7f/capsule_231x87.jpg"],
+  ["3240220", "Grand Theft Auto V Enhanced", "a318bd9affe8eee32984b18794b273c256e9b2d6/capsule_231x87.jpg"],
+  ["1623730", "Palworld", "8842830ed7d7cde15ef094d59bd7f06e48c48955/capsule_231x87_alt_assets_4.jpg"],
+  ["1752080", "HUNGER", "capsule_231x87.jpg"],
+  ["4126040", "Aniimo", "980f28e5edf08dda3c80dfe65aaa6ec074e2c138/capsule_231x87.jpg"],
+  ["4078430", "STAR WARS: Galactic Racer™", "18d6e0c2538931ba38490c9276c9f5027f97ea83/capsule_231x87_alt_assets_0.jpg"],
+  ["2141910", "Magic: The Gathering Arena", "b15710d69590d3e90ca54cf7f9790cb979e1828f/capsule_231x87.jpg"],
+  ["8870", "BioShock Infinite: Legacy Edition", "0131086c992c23a9750c4161ebf0cd4e8d785136/capsule_231x87_alt_assets_0.jpg"],
+  ["3751260", "The Blood of Dawnwalker", "512cea7b8d6470681fc081ab933290bf14a8f956/capsule_231x87.jpg"],
+  ["2186680", "Warhammer 40,000: Rogue Trader", "ab031cfd5cf227ae2ec17b0ba93c468ec7c06978/capsule_231x87.jpg"],
+  ["1962663", "Call of Duty®: Warzone™", "f7453f06da0b6c13d866f70b72f258bac9628855/capsule_231x87.jpg"],
+  ["2668510", "Red Dead Redemption", "c9c0dd50da5b3543c74beb11b6c806fb9fd88a8c/capsule_231x87.jpg"],
+  ["4115450", "Phantom Blade Zero", "aef06490c9a4ad912142fe3b766ee08a2b38ef80/capsule_231x87.jpg"],
+  ["1478500", "Big Walk", "44da9fb07ebe477387355d7fce29560b55125cce/capsule_231x87.jpg"],
+  ["440", "Team Fortress 2", "capsule_231x87.jpg"],
+  ["1401590", "Disney Dreamlight Valley", "01e324902da58cc2959b7a7a72049cc034d09f27/capsule_231x87.jpg"],
+  ["2870790", "Dumpster Gang", "445964dd45c198cc6c524bb29b1dc7b519aeda09/capsule_231x87.jpg"],
+  ["1304930", "The Outlast Trials", "3771c6025f432f2650d8144d10c84fb71ae56b15/capsule_231x87_alt_assets_5.jpg"],
+  ["570", "Dota 2", "capsule_231x87.jpg"],
+  ["4162040", "Zenless Zone Zero", "020bcdbc840b3c97371868c5e85121c29e97e0e2/capsule_231x87_alt_assets_4.jpg"],
+  ["1245620", "ELDEN RING", "capsule_231x87.jpg"],
+  ["1174180", "Red Dead Redemption 2", "capsule_231x87.jpg"],
+  ["438100", "VRChat", "capsule_231x87.jpg"],
+  ["2868840", "Slay the Spire 2", "fb0ad136e9eaa4297a1ab3440d88ecb7209f44a2/capsule_231x87.jpg"],
+  ["1867240", "WARDOGS", "11d3bb7607c5568c61108fe70e7c670b4940269e/capsule_231x87.jpg"],
+  ["1272080", "PAYDAY 3", "42fb3a4c0a02e16c597a1b8a8490441a324e9863/capsule_231x87.jpg"],
+  ["1808500", "ARC Raiders", "542a243d39bd7ed791359be9e96c82f419b81475/capsule_231x87.jpg"],
+  ["1085660", "Destiny 2", "953a00adc58cc0758102a5026dda6f2a76a5a6a1/capsule_231x87.jpg"],
+  ["3564740", "Where Winds Meet", "976daf5b3b9d08577449111e7f8cb9bd6e6a624d/capsule_231x87_alt_assets_11.jpg"],
+  ["996580", "Spyro™ Reignited Trilogy", "capsule_231x87.jpg"],
+  ["1190970", "House Flipper 2", "acbf0f91bf304751429b34a1e8232157a961a449/capsule_231x87.jpg"],
+  ["5279840", "SCRAPSCRAP", "ac107231ed0c66947858b3b17e620f28914d848e/capsule_231x87.jpg"],
+  ["4080220", "EA SPORTS FC™ 27", "b2e806003c348d3348774cddb10e5b31cd787ecf/capsule_231x87.jpg"],
+  ["2958130", "Jurassic World Evolution 3", "8c7a92aa0413f0d103f60cb5af19efca58a26895/capsule_231x87_alt_assets_1.jpg"],
+  ["1384160", "GUILTY GEAR -STRIVE-", "078c6f623ab033c4671a61c1f5391a1a915c7576/capsule_231x87.jpg"],
+  ["5533400", "Dropnauts", "d6d2b6b9b2282d78400babbfd6bb3ff6c37903f9/capsule_231x87.jpg"],
+  ["582660", "Black Desert", "ee187dc9383b5c278a40e5888aa2f6ab7212d527/capsule_231x87_alt_assets_27.jpg"],
+  ["3008130", "Dying Light: The Beast", "05b270c6a7ea4f3afc5adf92bfb35501e46e7b6a/capsule_231x87.jpg"],
+  ["1374490", "RuneScape: Dragonwilds", "d370132572b4d4d88efc33f9def058912383bca4/capsule_231x87_alt_assets_5.jpg"],
+  ["3751950", "Assassin's Creed Black Flag Resynced", "e38674a3067b5ac028974bbfb42c835d0cf27122/capsule_231x87.jpg"],
+  ["2054970", "Dragon's Dogma 2", "capsule_231x87.jpg"],
+  ["1086940", "Baldur's Gate 3", "3dd81008e9c385caf68152450c22353f6a8abec9/capsule_231x87.jpg"],
+  ["1144200", "Ready or Not", "2f6ca7ad511531beb421122efb376141f068ebbb/capsule_231x87.jpg"],
+  ["361420", "ASTRONEER", "e6322c0930655c479429223f28869058456345cc/capsule_231x87.jpg"],
+  ["2073850", "THE FINALS", "f68c29ce93dd6eedf9d3c71c26a122e87a1c14c3/capsule_231x87.jpg"],
+  ["3513350", "Wuthering Waves", "dfc00b5174879d03f6c8ec508d9360a66d5729a5/capsule_231x87.jpg"],
+  ["2050650", "Resident Evil 4", "capsule_231x87.jpg"],
+  ["1222670", "The Sims™ 4", "capsule_231x87.jpg"],
+  ["261550", "Mount & Blade II: Bannerlord", "capsule_231x87.jpg"],
+  ["2139460", "Once Human", "532a9ad282f0a0605f16c27b8dcbb86318c10b00/capsule_231x87.jpg"],
+  ["534380", "Dying Light 2 Stay Human: Reloaded Edition", "e67370be55f518fbfb3dd41a6718e06ddcded4d2/capsule_231x87.jpg"],
+  ["4019220", "Dressmaker", "7f07d1dd7a97e00694481ee7747940989dc5820c/capsule_231x87.jpg"],
+  ["7670", "BioShock™ (2007)", "capsule_231x87.jpg"],
+  ["4032350", "EA SPORTS™ College Football 27", "9fe3f7bc3971418d02ba291647f7509b19f47980/capsule_231x87.jpg"],
+  ["2916700", "Attack on Titan 3 / A.O.T. 3", "b54319595447ecdf726ab86d88c24acab9c5790e/capsule_231x87.jpg"],
+  ["2129530", "REANIMAL", "0e28f1b3446dd979013ca3df83a3ced5d7ca611b/capsule_231x87.jpg"],
+  ["518790", "theHunter: Call of the Wild™", "14e6519b249755697f33e37102f49a0d4f255ac6/capsule_231x87_alt_assets_12.jpg"],
+  ["602960", "Barotrauma", "ab260d19b22c06a036d3c8ae7a82c1850e0b610e/capsule_231x87_alt_assets_23.jpg"],
+  ["2437170", "SMITE 2", "e3d1d11e99bfce217280a7c79305ad9e59451839/capsule_231x87.jpg"],
+  ["1282100", "REMNANT II®", "capsule_231x87.jpg"],
+  ["3932890", "Escape from Tarkov", "236dcc64545c082a9f4382757390ce91c474ddbe/capsule_231x87.jpg"],
+  ["3808690", "Pathogenic", "a38db7230dc6f52e71d78f42925d27b21d1bacc1/capsule_231x87_alt_assets_2.jpg"],
+  ["2552430", "KINGDOM HEARTS -HD 1.5+2.5 ReMIX-", "capsule_231x87.jpg"],
+  ["1643320", "S.T.A.L.K.E.R. 2: Heart of Chornobyl", "290a107e6d65baf58523dfce8bc1d8310a2ee938/capsule_231x87.jpg"],
+  ["4348910", "Probably Stolen - Cyberpunk Shopkeeper Sim", "be61ce037f66c9a5dc4a8c3ed940cff8af40cfbd/capsule_231x87_alt_assets_3.jpg"],
+  ["3669870", "CONTROL Resonant", "3b76a9997d1d6bf3dea86bee9160a4ddac8b5b2d/capsule_231x87_alt_assets_0.jpg"],
+  ["3164330", "Infinity Nikki", "9f309824bd8a43ea9665038571fbc9cb03ba5ea5/capsule_231x87.jpg"],
+  ["275850", "No Man's Sky", "b580ec1af3eba9d81a6e0ad6af9622d6698cef34/capsule_231x87.jpg"],
+  ["4984400", "Towers of Babble", "057c23ad77c8780996fec783b0dd6ec241732729/capsule_231x87.jpg"],
+  ["440900", "Conan Exiles Enhanced", "374a2283e9154beb85ba88850578e1cbf1d1c169/capsule_231x87.jpg"],
+  ["5335510", "Moon Sweepers", "86fae70046ddca14dc1d44312c5eeb310081eb81/capsule_231x87.jpg"],
+  ["427410", "Abiotic Factor", "e9b8a70867b8a59bc7b7444176cdaa7e436df14b/capsule_231x87_alt_assets_7.jpg"],
+  ["3164500", "Schedule I", "986ee9a7a25cb0e61d1530cc3cd7e3e06aa68733/capsule_231x87.jpg"],
+  ["1973530", "Limbus Company", "capsule_231x87.jpg"],
+  ["1794680", "Vampire Survivors", "6f2de6d6936990a96ab082be0b89136d137df13e/capsule_231x87.jpg"],
+  ["3321460", "Crimson Desert Enhanced", "9fef3b5648defc30432d4b3221296350354b8742/capsule_231x87.jpg"],
+  ["1449850", "Yu-Gi-Oh! Master Duel", "cc22c3ceaa31b5fc073dd32d237acc65a9efde6d/capsule_231x87.jpg"],
+  ["3219030", "Planet Zoo 2", "d4ea06b2e49dbf8c9b3b2f96540613de960b48e1/capsule_231x87.jpg"],
+  ["1984270", "Digimon Story Time Stranger", "150fc2146dfdaf16243b81bd82bcc4ebc059113b/capsule_231x87.jpg"],
+  ["380600", "Fishing Planet", "df2e0d9d40ec931e45b12163b86402a6c393690e/capsule_231x87_alt_assets_21.jpg"],
+  ["1203620", "Enshrouded", "8af4416eb10538ba60047c325789ded4c7f02681/capsule_231x87.jpg"],
+  ["2828020", "Citystate Metropolis", "89db936966e2454dffea7b819a2f68c34e86d0ac/capsule_231x87.jpg"],
+  ["291550", "Brawlhalla", "4e49c78b97c238a47e00fdbd3505b6e09d6a8e2b/capsule_231x87_alt_assets_14.jpg"],
+  ["5099290", "Dub Night Live", "56b5680b71a30d8255389ee13316daee9844b44e/capsule_231x87.jpg"],
+  ["1962700", "Subnautica 2", "a5668b4e7176e657e2f1c70667df989ba27f64b5/capsule_231x87.jpg"],
+  ["526870", "Satisfactory", "fe7cbb345c177f83f829a61f0e0ab951b42c7ab1/capsule_231x87.jpg"],
+  ["1364780", "Street Fighter™ 6", "ae2c6d4eec1081a702aedcffa3581669772873e7/capsule_231x87_alt_assets_21.jpg"],
+  ["1407200", "World of Tanks", "d7ebe4d7dfb1fe42c7eb4ded656356199dd4ac82/capsule_231x87.jpg"],
+  ["1466060", "Tainted Grail: The Fall of Avalon", "b206ec038e28366626149529b8e873d1ed9d7a7a/capsule_231x87.jpg"],
+  ["4738100", "10 Million Pixels", "2a81c3991686d00abdb21127ad85a2fdd6e83020/capsule_231x87.jpg"],
+  ["1284190", "The Planet Crafter", "2a6972217abe162208b47b2520a8fb52f96f1c12/capsule_231x87_alt_assets_14.jpg"],
+  ["2208920", "Assassin's Creed Valhalla", "capsule_231x87.jpg"],
+  ["1091500", "Cyberpunk 2077", "590e0988a2fb79f44d3e31e41fd4949eb76abc41/capsule_231x87.jpg"],
+  ["1903340", "Clair Obscur: Expedition 33", "001d4a5d81e4bb9055b789240e78e04ef6e6da38/capsule_231x87.jpg"],
+  ["3159330", "Assassin’s Creed Shadows", "fe6c8f40f405c8bb3a05788d1316ebd8e3c31b6a/capsule_231x87.jpg"],
+  ["2537590", "Microsoft Flight Simulator 2024", "c992a0851b2714fdeaa65469ba5e7b8e60c06a96/capsule_231x87.jpg"],
+  ["4139890", "TROLLHEIM: GNOMES", "ffb74e79bf0a00b4e28679e98ac834e83cbd34d4/capsule_231x87_alt_assets_2.jpg"],
+  ["3124540", "Far Far West", "d78a7a8e70e74ddff945bda7196d19239a0582a5/capsule_231x87_alt_assets_6.jpg"],
+  ["376210", "The Isle", "9ef54ada34bb8c171a77ca443ca914e2268ddf19/capsule_231x87.jpg"],
+  ["1476970", "IdleOn - The Incremental MMO", "6c5ebda02c5a3ee53ed0ce584e9b4db2a8f3909a/capsule_231x87.jpg"],
+  ["739630", "Phasmophobia", "dfe7779943983fee5396b02bae457295668f44ff/capsule_231x87_alt_assets_15.jpg"],
+  ["2221490", "Tom Clancy’s The Division® 2", "8ab82706b3f45e858c4cdf86d8e41bb26991df49/capsule_231x87_alt_assets_14.jpg"],
+  ["2638890", "Onimusha: Way of the Sword", "4aa8bcfcb20173a0250f03ee15473abece15f6b0/capsule_231x87.jpg"],
+  ["2183900", "Warhammer 40,000: Space Marine 2", "capsule_231x87.jpg"],
+  ["1818450", "STALZONE", "fd1772050e65effa6ec4d0dc698c41617b46042d/capsule_231x87.jpg"],
+  ["2483190", "Forza Horizon 6", "9ebc00142ffce66f708dfdac28cf03959e54ca49/capsule_231x87_alt_assets_7.jpg"],
+  ["4001890", "How to Fish", "8f65bb2b78d37a9147aa79c970a51610e6955bf1/capsule_231x87.jpg"],
+  ["489830", "The Elder Scrolls V: Skyrim Special Edition", "capsule_231x87.jpg"],
+  ["1172710", "Dune: Awakening", "0f0ad0bb035a431fd943411138f8c476106d507c/capsule_231x87.jpg"],
+  ["3751230", "Danganronpa 2x2", "407cd85c95ddfdfd34f71354943c44d57f7c78c3/capsule_231x87.jpg"],
+  ["632360", "Risk of Rain 2", "capsule_231x87.jpg"],
+  ["306130", "The Elder Scrolls® Online", "6fab2d1598b64e2b39ce9b5693e2fb96182af88f/capsule_231x87.jpg"],
+  ["578080", "PUBG: BATTLEGROUNDS", "14f42ab797699a9c9f137fda66582d8776da4330/capsule_231x87.jpg"],
+  ["3259780", "FINAL FANTASY RESONANCE", "6861c59eb09396b7370536d494c1c1f33f684f14/capsule_231x87.jpg"],
+  ["251570", "7 Days to Die", "capsule_231x87.jpg"],
+  ["3935020", "Backyard Baseball", "01f8a5179dab6b13e65032ed0b21116b2a299116/capsule_231x87.jpg"],
+  ["714010", "Aimlabs", "907fa062895ed963ea6182be0a1059059df63057/capsule_231x87.jpg"],
+  ["294100", "RimWorld", "a805ac5e3ceb54a2d7d3e1c1049907f1ef8bbb89/capsule_231x87.jpg"],
+  ["4245560", "Spyro™: A Realm Beyond", "fe4bebb58fbbdcf60e655128e37a68e2884c4d1f/capsule_231x87.jpg"],
+  ["5037510", "Playrooms", "f56bb6a1c19acba78860a1cab6b670a7b3e94d00/capsule_231x87_alt_assets_0.jpg"],
+  ["1601580", "Frostpunk 2", "2c5b053c630a9cb57fa71e6eb018c2a0b008c05b/capsule_231x87.jpg"],
+  ["5185890", "Zombies Aren't Real", "4dfc1ad826933c4d3a1d344533b377b1b4a0397c/capsule_231x87.jpg"],
+  ["1938090", "Call of Duty®", "0ac3cc02398b9db61c8db4fef2e3e1b4b8b66e4b/capsule_231x87.jpg"],
+  ["767560", "War Robots", "84c2908ff77748d5be8ab7ded9a02427845c2fdf/capsule_231x87.jpg"],
+  ["686060", "Mewgenics", "b00ca313f3ac970c3e412280ecc8a5ed65813a0e/capsule_231x87.jpg"],
+  ["594650", "Hunt: Showdown 1896", "665448d307583ad87f115f9028d48f01fa8481d8/capsule_231x87_alt_assets_30.jpg"],
+  ["961200", "Predecessor", "6c1eac154c5995979737951803c1f915cf765264/capsule_231x87.jpg"],
+  ["2769570", "Fable", "24f6ec304555c95bf5c1ee328ffa9caaea50a4f6/capsule_231x87.jpg"],
+  ["4824220", "Meltdown Crew", "30b68f24092aeeac91c65d7a7a2c1458b6acea64/capsule_231x87.jpg"],
+  ["108600", "Project Zomboid", "capsule_231x87.jpg"],
+  ["1790600", "DRAGON BALL: Sparking! ZERO", "capsule_231x87.jpg"],
+  ["4929280", "Act Normal", "e49e4adb4ca8e3d7e7e11a1ce5a74f54b9fc0b39/capsule_231x87.jpg"],
+  ["4767480", "Lords of the Fallen II", "610f45128efa1c368671cab06813f892cc1d79fc/capsule_231x87.jpg"],
+  ["548430", "Deep Rock Galactic", "e0643f7f530f2ab76bcdf9b115107fa48671bccc/capsule_231x87_alt_assets_31.jpg"],
+  ["949230", "Cities: Skylines II", "de7fd389f67e5ad253a8d1e6df45ec6bb16f9624/capsule_231x87_alt_assets_10.jpg"],
+  ["3241660", "R.E.P.O.", "be0c8d662bb4c8749736fd8fe336bc5d27bb3618/capsule_231x87_alt_assets_3.jpg"],
+  ["413150", "Stardew Valley", "capsule_231x87.jpg"],
+  ["3527290", "PEAK", "1844964d7a353e50eb3cc979ea922729d8c1b0ad/capsule_231x87.jpg"],
+  ["8850", "BioShock® 2", "capsule_231x87.jpg"],
+  ["281990", "Stellaris", "32c71374d9617534661fbfac0ac9fa6849f62215/capsule_231x87.jpg"],
+  ["4354570", "FINAL FANTASY VII REVELATION", "b881adcc158358729951620a75c804d213f41141/capsule_231x87.jpg"],
+  ["960090", "Bloons TD 6", "capsule_231x87.jpg"],
+  ["799960", "Wizard101", "capsule_231x87.jpg"],
+  ["284160", "BeamNG.drive", "727b938bf07eaf615baf2d9bb6ffebca1fa8b5d5/capsule_231x87.jpg"],
+  ["2362060", "CODE VEIN II", "6d3b367ffaa2fb432f891978e18248466972c0b6/capsule_231x87.jpg"],
+  ["5266240", "Potato Please", "915a1fde616095ddc891f9069a4896446fdfb85d/capsule_231x87_alt_assets_0.jpg"],
+  ["1196590", "Resident Evil Village", "capsule_231x87.jpg"],
+  ["2852190", "Monster Hunter Stories 3: Twisted Reflection", "0e9136c2f42fa130b6742b9929267b7188dce255/capsule_231x87.jpg"],
+  ["418370", "Resident Evil 7 Biohazard", "capsule_231x87.jpg"],
+  ["311210", "Call of Duty®: Black Ops III", "capsule_231x87.jpg"],
+  ["2073620", "Arena Breakout: Infinite", "4d7e3b2a565f2606a0a95494e064664b6d6e6949/capsule_231x87.jpg"],
+  ["3045200", "Beatblock", "3c0312cf8db4cc3f243e09bbecc5e1be92c81d41/capsule_231x87.jpg"],
+  ["1217060", "Gunfire Reborn", "0b6ae1e41c1723c125d3566f0e53eede888b420c/capsule_231x87.jpg"],
+  ["787480", "Phoenix Wright: Ace Attorney Trilogy", "capsule_231x87.jpg"],
+  ["427520", "Factorio", "2dca545120676172d4b6db984d210a7fdc387a1e/capsule_231x87.jpg"],
+  ["1142710", "Total War: WARHAMMER III", "capsule_231x87.jpg"],
+  ["394360", "Hearts of Iron IV", "0625d1071bda69ff79a6b23f6e345031addfbc80/capsule_231x87.jpg"],
+  ["1158310", "Crusader Kings III", "969346b7534d84360e80d8997c3f58636140893f/capsule_231x87.jpg"],
+  ["2402680", "Dimraeth", "c89849716df0c45bfe23a28ab36fd8c988c39e14/capsule_231x87.jpg"],
+  ["5472080", "SHRED A BILLION", "4241e6a58cf5461b96f9ed399e661fa16391d0fa/capsule_231x87.jpg"],
+  ["1284210", "Guild Wars 2®", "d926406bac23005d2d4a2bbe2d6faee3494f0544/capsule_231x87.jpg"],
+  ["812140", "Assassin's Creed® Odyssey", "capsule_231x87.jpg"],
+  ["582010", "Monster Hunter: World", "capsule_231x87.jpg"],
+  ["2074920", "The First Descendant", "1cbef62820645bee4ad429a71048d689ecb4558d/capsule_231x87.jpg"],
+  ["3892270", "Gamble With Your Friends", "162b293e92bf8be850967a85c9916daa6f68591c/capsule_231x87.jpg"],
+  ["5037200", "just volleyball", "9b8e9e36b07f2aa8de2b1199fcbcf0bcb941e612/capsule_231x87.jpg"],
+  ["420530", "OneShot", "capsule_231x87.jpg"],
+  ["2950790", "IRON NEST: Heavy Turret Simulator", "922472560f653fd897313ab7a10dd86b018d373f/capsule_231x87.jpg"],
+  ["1562430", "DREDGE", "d6c28e6402e85395421ac06ac86cdb0e28b48e27/capsule_231x87.jpg"],
+  ["2523770", "The Lord of the Rings: War in the North™ - Legacy Edition", "b62eeb1186b92349f4fe8820a67837bcf2d8ba88/capsule_231x87.jpg"],
+  ["3230960", "EXODUS", "2d15a62e4446a275ea6242c5c745f853cec48d37/capsule_231x87.jpg"],
+  ["1297900", "Gothic 1 Remake", "65bac0ffa9e365a6591c984c1dd6273ccf502665/capsule_231x87.jpg"],
+  ["1030300", "Hollow Knight: Silksong", "9f502d9a3ac6a5dbf39675285bd6c661c55fb456/capsule_231x87.jpg"],
+  ["4576490", "Casualties: Unknown", "4bd0ac964ae0f701937990ca144a08cd36e74f9e/capsule_231x87.jpg"],
+  ["2344520", "Diablo® IV", "7086c858ce766d047bf357515805eda229d966b0/capsule_231x87.jpg"],
+  ["1446780", "MONSTER HUNTER RISE", "capsule_231x87.jpg"],
+  ["2707930", "Palia", "d50abfdf466df01fc59c5a0fc13e2f7159e64c8a/capsule_231x87.jpg"],
+  ["3224600", "Am I Nima", "f915f0c7efe298a1939f38ff832dbadf7750a496/capsule_231x87.jpg"],
+  ["4282500", "hololive Dreams", "7a916ae469dbdcf1d851ca9918ee46b79f274327/capsule_231x87.jpg"],
+  ["1371980", "No Rest for the Wicked", "9d2efe7754b0843dddbf7c495fe55ccc69e99b6c/capsule_231x87.jpg"],
+  ["3734220", "Guns of Eschaton", "26d28f1c81b073f9ffc2e49779127b6438e07cd2/capsule_231x87.jpg"],
+  ["5152560", "Quadrillion Carrots", "da088077f9673af0d03530dd13741d65fd6f4166/capsule_231x87.jpg"],
+  ["1527950", "Wartales", "651ba0b6deb3c87de010e48c5459661095462cbd/capsule_231x87_alt_assets_11.jpg"],
+  ["4314170", "Jibbers", "ab1419c5073a050845589703f3b800471134a9b7/capsule_231x87.jpg"],
+  ["2828710", "Valor Mortis", "2acab5741a1e5a1d6118f2889addba685eb7135c/capsule_231x87_alt_assets_3.jpg"],
+  ["377160", "Fallout 4", "capsule_231x87.jpg"],
+  ["3883570", "Invokyr", "ba5e6d7a827178d8ca64ec23d6bce9064217a049/capsule_231x87_alt_assets_0.jpg"],
+  ["2333000", "Silver Pines", "1d876833b58e192d06e6067a84da77c2768c30e4/capsule_231x87.jpg"],
+  ["3722330", "Shift At Midnight", "78bb81e656e2dc8b6eab7b306e0ef326d13c9b18/capsule_231x87_alt_assets_2.jpg"],
+  ["1778820", "TEKKEN 8", "capsule_231x87.jpg"],
+  ["304390", "FOR HONOR™", "7cdac9be76a41df2f320d6e4a46c59a25335d9b8/capsule_231x87_alt_assets_15.jpg"],
+  ["3812600", "ReStory: Chill Electronics Repairs", "fcf913006c05b4afafbfd25388bf4e3fe8bb1f04/capsule_231x87.jpg"],
+  ["4551060", "Salt and Soil: A Frontier Family Sim", "3b0027c48d2e43309ea14530feb1bbf99484465f/capsule_231x87.jpg"],
+  ["4530370", "Football Manager 27", "3d06aef381c925bb6c091f13be44dd294b205a72/capsule_231x87.jpg"],
+  ["5610820", "Street League Football", "625e4d2e6670a4fefd24f7136e222488dbd6035f/capsule_231x87.jpg"],
+  ["5378110", "One More Lawn", "b86c5c6e19ed9a45005187c3b0bb460c692da59a/capsule_231x87_alt_assets_0.jpg"],
+  ["2688950", "Planet Coaster 2", "88bb8c23a32afb89d35bcf58d796c99c294449ce/capsule_231x87_alt_assets_5.jpg"],
+  ["3058630", "Assetto Corsa EVO", "d0101397e0b5139be9b2a43be5ce28981ee674c1/capsule_231x87_alt_assets_8.jpg"],
+  ["613100", "House Flipper", "446e6c6faa35dd9303ae58753b532bdb4ff42960/capsule_231x87.jpg"],
+  ["239140", "Dying Light", "2f76ff4a0212ecf8d7a2096f91cd2a0e9235e3ee/capsule_231x87.jpg"],
+  ["5643690", "Quickdrive", "e635422e2f06488b4f94015272c63e31891201f0/capsule_231x87.jpg"],
+  ["813780", "Age of Empires II: Definitive Edition", "capsule_231x87.jpg"],
+  ["5527800", "No Asteroids", "a0f0d551df4c65651e5213bb5d84416bf829abb8/capsule_231x87.jpg"],
+  ["2592160", "Dispatch", "925ffa7e3699d5c9c1369be5d4c3369f0e907e00/capsule_231x87.jpg"],
+  ["3498670", "Drink the Ocean", "19bb063b2a62280b9ec88b3410e2d14a90858ace/capsule_231x87.jpg"],
+  ["892970", "Valheim", "cc4520a33c5a7c4d9d8df5f48598c0817d781514/capsule_231x87.jpg"],
+  ["1501750", "Lords of the Fallen", "3d1695ae21ea5ca00e1e4015dda768b9b6ce1e8b/capsule_231x87.jpg"],
+  ["4656000", "BOMBANANA!", "4b28cb7e3572e7ab0ffcd6a53030b1a719ff3fff/capsule_231x87.jpg"],
+  ["3949040", "RV There Yet?", "05b77bc86d227612ded8e54753063e43c44698c4/capsule_231x87.jpg"],
+  ["4452700", "STAGE TOUR", "0f5bb217d21ad7394d15e9a35e2ba6d0e9ab5142/capsule_231x87.jpg"],
+  ["4732690", "Arknights: Endfield", "a22ae310298ad664be3b617256e5d051f9044876/capsule_231x87.jpg"],
+  ["2300320", "Farming Simulator 25", "f56e9279a16ad2f6a0532a7ef72042d7428c00c7/capsule_231x87.jpg"],
+  ["4084710", "Rayman Legends Retold", "d032925d422fcbd903a1ee7b6d2738d747c85c2f/capsule_231x87.jpg"],
+  ["3271280", "Shroom and Gloom", "7174a6167fdf347b08639e71ff2c21f930cbc185/capsule_231x87_alt_assets_0.jpg"],
+  ["1607250", "MY HERO ULTRA RUMBLE", "3003cc54f0fae115d56d8ec72e0908a3448b70e9/capsule_231x87.jpg"],
+  ["4183130", "WE'RE ALL IN!", "469a3e6c9d6168991b25b9430efd7d95ae6479cd/capsule_231x87.jpg"],
+  ["1812450", "Bellwright", "c479dda6fcd1e9edf38fe18a02ca21aab153664e/capsule_231x87_alt_assets_3.jpg"],
+  ["3347400", "GIRLS' FRONTLINE 2: EXILIUM", "046424b8c5d37971d3effe124b23bebab87f89f1/capsule_231x87.jpg"],
+  ["1326470", "Sons Of The Forest", "capsule_231x87.jpg"],
+  ["1372280", "MELTY BLOOD: TYPE LUMINA", "90b97096069131a7891b9855efd1d0bf144c72b2/capsule_231x87.jpg"],
+  ["1435790", "Escape Simulator", "e72708b485dbd2f60a9ecdb74c8f79648dc11dc0/capsule_231x87_alt_assets_22.jpg"],
+  ["5575420", "Put Out The Sun", "0ba65e3c462707e2e7abf83004f70fdafd279919/capsule_231x87.jpg"],
+  ["883710", "Resident Evil 2", "capsule_231x87.jpg"],
+  ["2075800", "STAR WARS Zero Company™", "56484e8832119b4b37b3fa3a6a5ec23209cd835c/capsule_231x87.jpg"],
+  ["2929250", "over the hill", "36a5e318291b96b49df81d3d5de731b19c094a2b/capsule_231x87.jpg"],
+  ["2807960", "Battlefield™ 6", "d7ae078e0a543a97ff5a5d72165999535b0b1cdc/capsule_231x87.jpg"],
+  ["2622380", "ELDEN RING NIGHTREIGN", "8ebc4260af27bc55ba8b88982fd7eb7f970d43c9/capsule_231x87.jpg"],
+  ["221100", "DayZ", "capsule_231x87.jpg"],
+  ["1488490", "Nivalis Nights", "7e483ece1117906b11bd6959a16e1f77f5a6e4d5/capsule_231x87.jpg"],
+  ["1588550", "Cairn", "b46958afa6fe4a8da8329782be422284e184661b/capsule_231x87.jpg"],
+  ["286160", "Tabletop Simulator", "9440aa739a2a10af88545750d10923f50ae34b22/capsule_231x87.jpg"],
+  ["454650", "DRAGON BALL XENOVERSE 2", "capsule_231x87.jpg"],
+  ["1285190", "Borderlands 4", "7f4b1a9cbe01d19fdcbf10ef5dce492098ef0ba8/capsule_231x87.jpg"],
+  ["1167630", "Teardown", "592fd402f333d5022f47691dbe49d26c9bae0c6c/capsule_231x87.jpg"],
+  ["1372110", "JoJo's Bizarre Adventure: All-Star Battle R", "capsule_231x87.jpg"],
+  ["3717070", "WWE 2K26", "4cecfcf443b45ab80000959ef724d82ced333157/capsule_231x87.jpg"],
+  ["2963950", "Persona 4 Revival ", "71faf50253545fb4aa12acb9a8006f900786b275/capsule_231x87.jpg"],
+  ["12210", "Grand Theft Auto IV: The Complete Edition", "capsule_231x87.jpg"],
+  ["1172620", "Sea of Thieves: 2026 Edition", "5d210ce2851af775943157ce7e97dc5fc27e1d9d/capsule_231x87.jpg"],
+  ["4954910", "Scam With Your Friends", "fdc89c6c4b782fa4cf0e73269a6d235d491fffae/capsule_231x87.jpg"],
+  ["1657630", "Slime Rancher 2", "cc3c891a26caa1adaa7d5279e65eb69f4d40dcfe/capsule_231x87.jpg"],
+  ["1943950", "Escape the Backrooms", "28626087167f428b92a79d4c319e19707fe22dae/capsule_231x87.jpg"],
+  ["105600", "Terraria", "capsule_231x87.jpg"],
+  ["3010850", "Gears of War: E-Day", "d0917fcdbf27faffb3380f6f67e71e90f84b7ed5/capsule_231x87.jpg"],
+  ["2051620", "Enlisted", "547e9525635e8fdfef6d43f5010a42805b8ceaf8/capsule_231x87.jpg"],
+  ["4893850", "The Serena Villa Files", "ac448f7b8542b28815d724203ecf498873e07024/capsule_231x87_alt_assets_0.jpg"],
+  ["1913370", "OPERATOR", "61fc48fbfa2054f77b7684e0d5dc790c2f3bd66b/capsule_231x87_alt_assets_2.jpg"],
+  ["678950", "DRAGON BALL FighterZ", "capsule_231x87.jpg"],
+  ["3218350", "Melvor Idle 2: A RuneScape Adventure", "595066dd6cf137516fe55013fca6fa2d034f57a4/capsule_231x87.jpg"],
+  ["1426210", "It Takes Two", "capsule_231x87.jpg"],
+  ["2201320", "Date Everything!", "c5236ed8b07d1f4e654dc0312234cbe2e0d9e3e5/capsule_231x87.jpg"],
+  ["2968420", "PowerWash Simulator 2", "33ef3ac597ce9813b4eb8da4eace0f5cb51869e5/capsule_231x87.jpg"],
+  ["3079210", "Hell Let Loose: Vietnam", "22df0066f2d5c0d6757c53f7e35d505dee2f41c2/capsule_231x87_alt_assets_0.jpg"],
+  ["1671210", "DELTARUNE", "capsule_231x87.jpg"],
+  ["305620", "The Long Dark", "7fa23efb726ffea9f37217d4432fa87f5b9486b0/capsule_231x87.jpg"],
+  ["4312190", "CRACK", "b15bda06f34e27dfacfb1ac5f240d126375de8d4/capsule_231x87.jpg"],
+  ["1989270", "Slay the Princess — The Pristine Cut", "90faf29da4637bbf2e935d6b587b34fd01e16799/capsule_231x87.jpg"],
+  ["24200", "DC Universe™ Online", "ff053443afd3434d5599bbc96d2c955e7adfb7fb/capsule_231x87.jpg"],
+  ["2918150", "ONE PIECE Bounty Rush", "capsule_231x87.jpg"],
+  ["2661300", "Grounded 2", "75319f2fdb61134e51d37337a1beb610f05225a3/capsule_231x87.jpg"],
+  ["2456740", "inZOI", "db7e09bed342057b3ae057d5a2fcfb94a37f0762/capsule_231x87.jpg"],
+  ["493520", "GTFO", "a90c1895f07c2ea0075f3295540701a17981a83a/capsule_231x87.jpg"],
+  ["2101960", "Cronos: The New Dawn", "a1c111cb6fdc5dd1d3236b0f48abc327338c491d/capsule_231x87.jpg"],
+  ["3265700", "Vampire Crawlers: The Turbo Wildcard from Vampire Survivors", "7e1d03c69fe971343ba08977b7478882b90e0432/capsule_231x87.jpg"],
+  ["333640", "Caves of Qud", "aba27ae845d4aa6f9e7bee87fcac2e46f3fe1413/capsule_231x87.jpg"],
+  ["5138990", "Unharvest", "27189c47032e0930b0963cde1ddac2c945d56065/capsule_231x87.jpg"],
+  ["1599340", "Lost Ark", "capsule_231x87.jpg"],
+  ["2806050", "Halo: Campaign Evolved", "c4569404286b4e8bc5810fbc11282d7b842d4e4a/capsule_231x87.jpg"],
+  ["1689620", "BLEACH Rebirth of Souls", "85d75afeb2c483a64d9503e9bd9ab13f1e68270b/capsule_231x87.jpg"],
+  ["2001120", "Split Fiction", "1988bcdc421d71cbe4c8c07940967e7a0cd752be/capsule_231x87.jpg"],
+  ["5076320", "Carpet Daddy", "0a3cf2c9fd4f33ba139709e6af2c93cf83dea57a/capsule_231x87.jpg"],
+  ["5165390", "HOOD", "1b653ce55d659a41c614ecb23578f4ec138c600f/capsule_231x87.jpg"],
+  ["4493130", "Ski-E-O! Ski Resort Tycoon", "95b86f4b95e46642220c10fcf3dc12dc32b63775/capsule_231x87.jpg"],
+  ["3035570", "Assassin's Creed Mirage", "02aa5646231e38bfbd1d83964063a2d0521979b8/capsule_231x87.jpg"],
+  ["2590240", "METRO 2039", "051a72671d4ced926b06ea6eda0257970cd2def0/capsule_231x87.jpg"],
+  ["292030", "The Witcher 3: Wild Hunt — Remastered", "18d06e8c33631b92a9727ac73cce3f4d81168ce8/capsule_231x87.jpg"],
+  ["5427110", "Lost Bitcoin", "555822e00b185bc454f5404a39b51817ed295516/capsule_231x87.jpg"],
+  ["582160", "Assassin's Creed® Origins", "capsule_231x87.jpg"],
+  ["250900", "The Binding of Isaac: Rebirth", "capsule_231x87.jpg"],
+  ["3028330", "Battlefield™ REDSEC", "f7ec6648f9de149b098b8b9674aa99a0b1c284c8/capsule_231x87.jpg"],
+  ["5133900", "Can 'Em All", "55ae6cf095c2b9ac862baf83bdcad69d1f263a62/capsule_231x87.jpg"],
+  ["5458740", "DataCenter Tycoon", "71231076065dc64d3e42ccc4befbdf403a792c75/capsule_231x87.jpg"],
+  ["3710840", "House Flipper Remastered Collection", "515ba950291d8356aa7439b8c5740ce1df7edbe8/capsule_231x87.jpg"],
+  ["3041230", "Windrose", "6e112d27d66e13071f329e5ff68758dc18bd9a84/capsule_231x87.jpg"],
+  ["3983810", "The Spike Cross", "403a856f6630ee0a06f79030fc14bf0213339b9e/capsule_231x87.jpg"],
+  ["1092790", "Inscryption", "capsule_231x87.jpg"],
+  ["1874880", "Arma Reforger", "capsule_231x87.jpg"],
+  ["3788110", "DungeonBox", "dd874a42b1e7f67f40077689fe1c0f5073eae16e/capsule_231x87.jpg"],
+  ["4980620", "Sanitarium Enhanced", "6058ed08cd7a586c06909bd8dc42c729a379ccf7/capsule_231x87.jpg"],
+  ["2887580", "Active Matter", "ae1a30ff23244fdf561d375d8cebd19e85f1ceb7/capsule_231x87.jpg"],
+  ["2651280", "Marvel's Spider-Man 2", "379bd114fe5c23850555d1eb67fa8ac996bf702b/capsule_231x87.jpg"],
+  ["4251460", "Godzilla: Destroy All Monsters Melee Remastered", "1c11c8b56f0aa851c372e6f8e818dc21e15eb586/capsule_231x87.jpg"],
+  ["588650", "Dead Cells", "capsule_231x87.jpg"],
+  ["1934570", "South of Midnight", "01f2b028cd34f164748efd277d43f55b1c7e9b31/capsule_231x87.jpg"],
+  ["5571410", "SEND MORE MEN", "6db1d7cda51cb12afb379299ab075b78ad247e10/capsule_231x87.jpg"],
+  ["2244210", "Echoes of Aincrad", "fb9781058dc6cec8a25e7ce971d2f5bb118843fb/capsule_231x87.jpg"],
+  ["678960", "CODE VEIN", "capsule_231x87.jpg"],
+  ["1056640", "Phantasy Star Online 2 New Genesis", "0b6f25cfb305292ca009906539a240cc58174407/capsule_231x87_alt_assets_22.jpg"],
+  ["3052450", "Morimens", "capsule_231x87.jpg"],
+  ["266410", "iRacing", "capsule_231x87.jpg"],
+  ["703080", "Planet Zoo", "capsule_231x87.jpg"],
+  ["1966720", "Lethal Company", "capsule_231x87.jpg"],
+  ["952060", "Resident Evil 3", "capsule_231x87.jpg"],
+  ["1601570", "The Alters", "5934a27732c4867d605121201078eae8bd46ef4e/capsule_231x87.jpg"],
+  ["1721110", "Abyssus", "c25302d2909dbd87e35679b487f075335236cc85/capsule_231x87.jpg"],
+  ["5307120", "A Place for Hue", "a4fd3666c272990dd541973cdac38c81f2b62feb/capsule_231x87.jpg"],
+  ["1716740", "Starfield", "capsule_231x87.jpg"],
+  ["3629430", "DREADMOOR", "463d99fc377b03a3a20fc3b45915a8755ccabef4/capsule_231x87.jpg"],
+  ["444200", "World of Tanks Blitz", "04fc4abfe58c7934bbfc12830d9975210846c815/capsule_231x87.jpg"],
+  ["4064510", "MOLE", "49a44315e2f4f5bf302fd564287039e4663dd3e1/capsule_231x87_alt_assets_0.jpg"],
+  ["1229490", "ULTRAKILL", "capsule_231x87.jpg"],
+  ["9900", "Star Trek Online", "875c53fc6e201a4ac59ffe2547494763e1edc96f/capsule_231x87.jpg"],
+  ["1466860", "Age of Empires IV: Anniversary Edition", "capsule_231x87.jpg"],
+  ["2914150", "Yunyun Syndrome!? Rhythm Psychosis", "28b42dfbb26fe6437e647e6acaf0b5f522eaff25/capsule_231x87.jpg"],
+  ["585420", "Trailmakers", "14bb7ef405602704b243b528114ce6090dcc6a87/capsule_231x87.jpg"],
+  ["2426960", "Summoners War", "be2f693ff5b3bcde9305279f21f1a2e9fd020dbd/capsule_231x87.jpg"],
+  ["2527390", "Dead Rising Deluxe Remaster", "capsule_231x87.jpg"],
+  ["1659040", "HITMAN World of Assassination", "cf7f4c04996da0d9576ea493ba78ed9c032c3d59/capsule_231x87_alt_assets_17.jpg"],
+  ["3787240", "MARVEL Tōkon: Fighting Souls", "59af95e2175fe017802e3fe79588197a52bef6c0/capsule_231x87.jpg"],
+  ["1335200", "Action Taimanin", "b7f257c61b0b57446b4c22ddb3d2b8995f56ebe3/capsule_231x87.jpg"],
+  ["4704690", "MECCHA CHAMELEON", "18d14b8bd834e30a6a25df5ccd7f0a6e644f1577/capsule_231x87.jpg"],
+  ["244210", "Assetto Corsa", "d63fc060c13548861637663b085339a4d9a37781/capsule_231x87.jpg"],
+  ["550", "Left 4 Dead 2", "capsule_231x87.jpg"],
+  ["3687090", "Dice Hoarder", "964d9d9079d2ff53e6dd42560878f71b076db69b/capsule_231x87.jpg"],
+  ["1875580", "Mina the Hollower", "5f701d40d2fdba63cec85579f481b5abad2c92a9/capsule_231x87.jpg"],
+  ["4000", "Garry's Mod", "2e52d9b905feebfdaaf2db6ad7afece10991d504/capsule_231x87.jpg"],
+  ["367520", "Hollow Knight", "fba7289f4c7e90ae9c0caa87e4225f3f9111d7dd/capsule_231x87.jpg"],
+  ["1313140", "Cult of the Lamb", "1ac7c83bd1ce239a12d8e67b8ebc45765bb60319/capsule_231x87.jpg"],
+  ["2379780", "Balatro", "554b5f66f60e80b43f910cba21d23af16ed897be/capsule_231x87.jpg"],
+  ["2739990", "Mahjong Soul", "544cd12e91ab470ba6ecae4858b0bb48d81695bd/capsule_231x87.jpg"],
+  ["2073250", "Rift of the NecroDancer", "7e96df4f73c5ec94350f8a4896342c076acb61ba/capsule_231x87.jpg"],
+  ["1295660", "Sid Meier's Civilization VII", "56f256d5776521616d8842cd435f97b22de655cd/capsule_231x87.jpg"],
+  ["5049110", "Snowed In", "26f6a6ca315f894bbe37c9cf34362601cf1e747e/capsule_231x87.jpg"],
+  ["617290", "Remnant: From the Ashes", "capsule_231x87.jpg"],
+  ["1458140", "Pacific Drive", "7c7238c946abefe1c7bc08e69f84af015e7c39ed/capsule_231x87.jpg"],
+  ["648800", "Raft", "capsule_231x87.jpg"],
+  ["544750", "SOULCALIBUR VI", "capsule_231x87.jpg"],
+  ["3161310", "Hela: of Mice & Magic", "4b541943e56936aa40d5792991abcfd854005a87/capsule_231x87.jpg"],
+  ["4108000", "Machine Party", "5986ba4057fa210d0f96bd470e41a0dd439ed6fb/capsule_231x87.jpg"],
+  ["1089090", "ONE PIECE: PIRATE WARRIORS 4", "capsule_231x87.jpg"],
+  ["2964090", "World of Warships: Legends", "876745cf44db414e2e8b5c5b13b91049e3f52bbc/capsule_231x87.jpg"],
+  ["2142790", "Fields of Mistria", "9b112d1eec7cda592c2c96b50f66421f80cde937/capsule_231x87.jpg"],
+  ["1363080", "Manor Lords", "capsule_231x87.jpg"],
+  ["3404260", "Dead as Disco", "c047bcb51618b08b5764cc3a5c15f1b50511e4ee/capsule_231x87.jpg"],
+  ["4618570", "Booster Pack Heroes", "8b62c08999084ce62388de82e646e4f681d47333/capsule_231x87.jpg"],
+  ["4266320", "Injustice™ 3", "4590d09b4158d09c47bfaf08cfdf9dc9e908d0f7/capsule_231x87.jpg"],
+  ["2479810", "Gray Zone Warfare", "3a47f3bdc811ec7f46aac03b975c8331b496d9d6/capsule_231x87.jpg"],
+  ["590830", "s&box", "a7026575473792b54bcd47f3a1f5bdfdd214aca7/capsule_231x87.jpg"],
+  ["4025700", "Heartopia", "2cfc752138a31ce4847ba014a8603ffaf4bf64d8/capsule_231x87.jpg"],
+  ["312520", "Rain World", "d68d137786bd8fd4e056e056273f2bf0bc2a338d/capsule_231x87.jpg"],
+  ["2879840", "Escape Simulator 2", "19decf31526acff7f6c71a791f2f2b94cb195250/capsule_231x87.jpg"],
+  ["227300", "Euro Truck Simulator 2", "da84d11d3ddd817e0cca299608b469a854d75ba5/capsule_231x87.jpg"],
+  ["1430190", "Killing Floor 3", "9d422dae56382b2d252fe021f455b3bce37fbc3d/capsule_231x87_alt_assets_3.jpg"],
+  ["289070", "Sid Meier’s Civilization® VI", "capsule_231x87.jpg"],
+  ["2124120", "SULFUR", "a2a718d4b0bf2f4b7eb00c9936b098df243de4f2/capsule_231x87_alt_assets_10.jpg"],
+  ["2507950", "Delta Force", "978829ad97a5139127a4fccf35d8a95ef6b0f9e3/capsule_231x87_alt_assets_15.jpg"],
+  ["1145350", "Hades II", "10c9138570a8d7ac9144f601ab0f2ccbc820337e/capsule_231x87.jpg"],
+  ["1190000", "Car Mechanic Simulator 2021", "capsule_231x87.jpg"],
+  ["4510830", "Myth of Empires: Throne", "d50dd7ff973a7b8088bf9a2d625e02f9047f96d1/capsule_231x87.jpg"],
+  ["431240", "Golf With Your Friends", "capsule_231x87.jpg"],
+  ["5478190", "DeCube", "2b00013731d21672a185a5ab05d7e62d8617f0fe/capsule_231x87.jpg"],
+  ["2429640", "Throne and Liberty", "dd04319d8cdd4b7321f8ebdf9c040bad6799d461/capsule_231x87.jpg"],
+  ["2401970", "Ace Attorney Investigations Collection", "capsule_231x87.jpg"],
+  ["21690", "Resident Evil 5", "capsule_231x87.jpg"],
+  ["4157840", "Chuzzle 2", "62a0b5394c79e80bb73c37007bd42a5926a24d8e/capsule_231x87.jpg"],
+  ["2543830", "Way of the Hunter 2", "29532095121896a21eee1f1dfa7f638a84de6a63/capsule_231x87.jpg"],
+  ["359320", "Elite Dangerous", "capsule_231x87.jpg"],
+  ["1205970", "MX vs ATV Legends", "28733b05683e8e032662bc117a9042388e772759/capsule_231x87.jpg"],
+  ["3669620", "Warhammer Survivors", "10d13658e3bbef16b8bbcef51aa6965377be1359/capsule_231x87.jpg"],
+  ["784080", "MechWarrior 5: Mercenaries", "8bfd5c5cd676f5d7ee063801e7f6a4d72b1b312e/capsule_231x87.jpg"],
+  ["870780", "CONTROL Ultimate Edition", "40054b94c2e8734ad9e76787534af5ba1b034a53/capsule_231x87.jpg"],
+  ["1771300", "Kingdom Come: Deliverance II", "ce21314cc82a0f5c19ad1ba80294ad4b04364f66/capsule_231x87.jpg"],
+  ["3470960", "Tales of Eternia Remastered", "21ef3b5cc2964971d83b1c9957d557a0a8a5a680/capsule_231x87.jpg"],
+  ["740130", "Tales of ARISE", "3c17579d4d76ad1cb7a40c5402a99da0fb478e91/capsule_231x87.jpg"],
+  ["2397300", "Half Sword", "d268df5c35e568c8d65fec5f2f129a3813db4100/capsule_231x87.jpg"],
+  ["5228920", "Brick by Brick: Tidy Up the Small Town!", "999d76679b85624ff8d765b9f3e748073e3ee394/capsule_231x87.jpg"],
+  ["1118520", "Paralives", "13d15d732cf142a4546bf749ef587e5e6e6acd64/capsule_231x87.jpg"],
+  ["1129580", "Medieval Dynasty", "68d72c9933d96010176cec800b4b2ae4697f6b2d/capsule_231x87.jpg"],
+  ["1737870", "REKA", "00e37b7076c1a9c65f9ba2d2900f26d35e607d78/capsule_231x87.jpg"],
+  ["686810", "Hell Let Loose", "60007987d8c092697ad592d95b0debdf66257761/capsule_231x87_alt_assets_7.jpg"],
+  ["293760", "Automation - The Car Company Tycoon Game", "capsule_231x87.jpg"],
+  ["4260840", "STRANGER THAN HEAVEN", "9019bf1a7bd4bdc130d607dc7d9859b79d7cac28/capsule_231x87.jpg"],
+  ["1897860", "Sunken Realms", "1db00cff19bca3fb2a47d731a66e88fb862a2333/capsule_231x87_alt_assets_2.jpg"],
+  ["292000", "No More Room in Hell 2", "da8375b0cb25ccc012b0df1c9bf43be81c55faa8/capsule_231x87.jpg"],
+  ["435150", "Divinity: Original Sin 2 - Definitive Edition", "84ba1ad390af489cc07db121e2ed231cbabc9f57/capsule_231x87.jpg"],
+  ["2584270", "Mortal Shell II", "be45d87c9974a36f690480bceb01f03987a0c23a/capsule_231x87.jpg"],
+  ["2753900", "The King is Watching", "9407d767a6aae5b4642026c20d7542ecc80befb8/capsule_231x87_alt_assets_5.jpg"],
+  ["3384600", "Professor Layton and the New World of Steam", "cb62ee66e861782daf50d26f5472cb21e1ad914b/capsule_231x87.jpg"],
+  ["976730", "Halo: The Master Chief Collection", "capsule_231x87.jpg"],
+  ["646570", "Slay the Spire", "capsule_231x87.jpg"],
+  ["1669000", "Age of Wonders 4", "6a0ead8a0addec6bd4b7f5984b3e767e8a1ffde7/capsule_231x87.jpg"],
+  ["346110", "ARK: Survival Evolved", "capsule_231x87.jpg"],
+  ["5401810", "A Wasteland Full of Cats", "dd23656f5b205be4cbe57b7ac4d1c77a6fc8faa1/capsule_231x87.jpg"],
+  ["4069520", "Super Battle Golf", "3df2838070dce134f2811b460f6597ba396e2663/capsule_231x87_alt_assets_3.jpg"],
+  ["1289670", "EA Play", "a942121d6596c400553f7e875f2d1d61f0e264ae/capsule_231x87.jpg"],
+  ["3556750", "Warhammer 40,000: Dawn of War - Definitive Edition", "c05bc617fc1714f914761bb9e4260e97e5954ef6/capsule_231x87.jpg"],
+  ["2399420", "Le Mans Ultimate", "2da0772b63dcb1b58d3dea234fb578de1880f9c3/capsule_231x87.jpg"],
+  ["391540", "Undertale", "capsule_231x87.jpg"],
+  ["1343370", "Old School RuneScape", "capsule_231x87.jpg"],
+  ["221040", "Resident Evil 6", "capsule_231x87.jpg"],
+  ["4584110", "Soul Land: Awakening World", "e0dda55a16d5d7daa99e149ef5748321363c955c/capsule_231x87.jpg"],
+  ["212160", "Vindictus", "980fe3133122945135aecd9584dedda0dd690a7b/capsule_231x87.jpg"],
+  ["1343400", "RuneScape ®", "582ac7ed39d516c72cfdf87d79b7db1b059683ac/capsule_231x87.jpg"],
+  ["2215430", "Ghost of Tsushima DIRECTOR'S CUT", "capsule_231x87.jpg"],
+  ["4659620", "Touhou Koumakyou: New Classic - the Embodiment of Scarlet Devil", "7b2f7f9e439f377ebbe8126d0aa156dbb2c315d1/capsule_231x87.jpg"],
+  ["374320", "DARK SOULS™ III", "capsule_231x87.jpg"],
+  ["5172630", "PROJECT SENA", "be9d101f88a9ef8861250195b662a62b637c4e6a/capsule_231x87.jpg"],
+  ["4253570", "Reshine", "ae28480f4d55fc2a297dc77936a2bdc02d2e0e73/capsule_231x87_alt_assets_2.jpg"],
+  ["5160800", "Find The Needle", "3dec380fa3c66a40ffc1d36be2ac518cf9dcda05/capsule_231x87.jpg"],
+  ["3070070", "TCG Card Shop Simulator", "b3dae7c79dfb4381561d0ee466dde3d2f41246c8/capsule_231x87.jpg"],
+  ["1850160", "Poly Bridge 3", "capsule_231x87.jpg"],
+  ["2524850", "Denshattack!", "03fd4f8c99606d9c446804bb9475b4d2de12f2d3/capsule_231x87.jpg"],
+  ["2138720", "REMATCH", "99d71852c4c1133b8483eb26d0632aa574c5ca82/capsule_231x87.jpg"],
+  ["2254990", "Permafrost", "024db5584cd87b23dd37229e049378f2d4828bdb/capsule_231x87.jpg"],
+  ["5211690", "Ghillie Wars", "bc9888d9f52132c16a79d6dad9f5c5e1366c65ac/capsule_231x87.jpg"],
+  ["620980", "Beat Saber", "1835eec84d486fd58cdc54ae900ade0b69b70a75/capsule_231x87.jpg"],
+  ["655500", "MX Bikes", "capsule_231x87.jpg"],
+  ["349040", "NARUTO SHIPPUDEN: Ultimate Ninja STORM 4", "capsule_231x87.jpg"],
+  ["218620", "PAYDAY 2", "93da274741e6e69dc57ede857ab8979167d015ce/capsule_231x87.jpg"],
+  ["2187220", "Apollo Justice: Ace Attorney Trilogy", "capsule_231x87.jpg"],
+  ["212500", "The Lord of the Rings Online™", "8225f9d069779d8dcd5eea29d9a1727d0a7999bc/capsule_231x87_alt_assets_8.jpg"],
+  ["4421010", "Bills Must Be Paid", "f05b830114ae149d5c1cbdb4b80ed60a6c74dc74/capsule_231x87.jpg"],
+  ["2155070", "Fate/EXTRA Record", "12d04dec7555a4f18b56b4337f673ecdc9c2faee/capsule_231x87.jpg"],
+  ["945360", "Among Us", "30be09a0c90199828534da8df9701dc17c2a15e9/capsule_231x87.jpg"],
+  ["4380490", "Cat Mail Co.", "903837a7a489ee0f8be47affdcfde21639ef29ca/capsule_231x87.jpg"],
+  ["851850", "DRAGON BALL Z: KAKAROT", "capsule_231x87.jpg"],
+  ["2659460", "Blood of Rome", "deb8c14e7fdd563654a171982afccd8ef3b51d28/capsule_231x87.jpg"],
+  ["1911610", "Windblown", "473abfbcf3098a4a05d0ca14e96ff7b3167578fe/capsule_231x87.jpg"],
+  ["2239670", "Glory To The Heroes™", "6f40e6fb6dbd30b1ae54bd784b61e511bcbc6e47/capsule_231x87.jpg"],
+  ["4739500", "JOHN GLEEP", "e10e6458b4ff88002dcda514bff8e8f44adfaad3/capsule_231x87.jpg"],
+  ["459820", "Crush Crush", "05c1d01cb1094ed5a8727d439f0619820ee6c492/capsule_231x87.jpg"],
+  ["2239710", "Into the Dead: Our Darkest Days", "4e1fa15136b5706b589bc02b6f0df98211ee08f9/capsule_231x87.jpg"],
+  ["3180070", "No, I'm not a Human", "a0296bed6a8cc9d5effb1d1eebf55525b695bad7/capsule_231x87.jpg"],
+  ["2904000", "The Spell Brigade", "07f24b85c907e4ecabe2dcd1a8476a4814f2f790/capsule_231x87.jpg"],
+  ["3581230", "Cozy Game Restoration", "a8adcd17a914a45a9d6e05c7f274f59dd3712b05/capsule_231x87.jpg"],
+  ["4461460", "Fantasy Blacksmith Simulator", "42bdfb2532ce4dd2fd5faefbbf41e5d8bb422a91/capsule_231x87.jpg"],
+  ["881020", "Granblue Fantasy: Relink", "6c0fd615d362313d08d76e530ceb72265bbade2f/capsule_231x87.jpg"],
+  ["1888930", "The Last of Us™ Part I", "capsule_231x87.jpg"],
+  ["4231820", "Castlevania: Belmont's Curse", "2ce9921d044de1c749da39763f8c03edd5c91d78/capsule_231x87.jpg"],
+  ["2223980", "Nomad Drive", "04914cfd8e7f5a07e474acdf42ca9b5762fac7af/capsule_231x87.jpg"],
+  ["489630", "Warhammer 40,000: Gladius - Relics of War", "7db6a6cc6410a5d9e0c3c3b40a9ddb2b74bf575c/capsule_231x87.jpg"],
+  ["1677110", "Lightyear Frontier", "e438913d4e64c2d3db2d68da9f291257c028718c/capsule_231x87_alt_assets_7.jpg"],
+  ["3558670", "Tomb Raider: Legacy of Atlantis", "560eb591bb96d39b4d9c2349854ce728e3208ea4/capsule_231x87.jpg"],
+  ["1629520", "A Little to the Left", "856abd61a7a7c8a36d5c0a377f85b73b25d808e2/capsule_231x87.jpg"],
+  ["4990940", "PC Store Together", "231e8e02afc6d376338d5ae21426112ab8b05f9e/capsule_231x87.jpg"],
+  ["4778330", "Sardoinky", "bd6886e93bf1f7f5b44a3259308a2666a20270ae/capsule_231x87.jpg"],
+  ["3405340", "Megabonk", "d6e1b8b1fff6b5b6da2aadedac6626a658ed0ec4/capsule_231x87.jpg"],
+  ["1392860", "Little Nightmares III", "6fbaf98a2692a036262ddae76963a3f41dba3edd/capsule_231x87.jpg"],
+  ["1805110", "Solarpunk™", "f02a4ef7e9fcee35e1ae091052930f0eb7a803da/capsule_231x87.jpg"],
+  ["1703340", "The Stanley Parable: Ultra Deluxe", "capsule_231x87.jpg"],
+  ["22380", "Fallout: New Vegas", "capsule_231x87.jpg"],
+  ["5155360", "Hood Warfare 2", "3fb79cd5dc290348c1febfccb140a0545be56797/capsule_231x87.jpg"],
+  ["3215050", "Surviving Mars: Relaunched", "1833327187347cf6bca8b95b89232c17e18842ca/capsule_231x87_alt_assets_1.jpg"],
+  ["1266700", "Destroy All Humans! 2 - Reprobed", "capsule_231x87.jpg"],
+  ["2198150", "Tiny Glade", "04e34a74d1939044b8ab95afb5144bc4fd841300/capsule_231x87.jpg"],
+  ["2322010", "God of War Ragnarök", "capsule_231x87.jpg"],
+  ["3557620", "Blue Archive", "1bf892b91fc9832afaf2478fad7ed7e35e2d1dec/capsule_231x87.jpg"],
+  ["606160", "ROUTINE", "c1714399d6e9337971f571ffdbacfa37d967c9f8/capsule_231x87.jpg"],
+  ["8500", "EVE Online", "4e046ff130b7049f1ef89b43a827b07af1f388d9/capsule_231x87.jpg"],
+  ["1154030", "Titan Quest II", "capsule_231x87.jpg"],
+  ["3596700", "TerraTech Legion", "b3fcdb6a829b43beaf4cb2eca0c961e4391152f8/capsule_231x87.jpg"],
+  ["2840770", "Avatar: Frontiers of Pandora™", "cc7f801396b237394d4e014e03cb0d5cac04cc22/capsule_231x87.jpg"],
+  ["1290000", "PowerWash Simulator", "9d9f1f777477c1b7286f153be8f9e317eeabbfd3/capsule_231x87.jpg"],
+  ["570940", "DARK SOULS™: REMASTERED", "capsule_231x87.jpg"],
+  ["4018610", "A Game About Digging A Hole™ Together", "68ed90157986648495c02616be630f18642b89f5/capsule_231x87.jpg"],
+  ["1020790", "NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS", "capsule_231x87.jpg"],
+  ["1162750", "Songs of Syx", "a7ab9f8a899cce82a7aaaa6de4ba771d8c257ed4/capsule_231x87.jpg"],
+  ["1451940", "NEEDY STREAMER OVERLOAD", "capsule_231x87.jpg"],
+  ["3450310", "Europa Universalis V", "49ab73e548ea587b2ec00d6c4e89ece05d534cec/capsule_231x87_alt_assets_5.jpg"],
+  ["2531310", "The Last of Us™ Part II Remastered", "29904ca69ae022479d64207cc40ce549d0a68acb/capsule_231x87.jpg"],
+  ["244850", "Space Engineers", "63201128a69ccc6dd45e0e7ae4010abd79e947ae/capsule_231x87.jpg"],
+  ["2262630", "Wish Upon A Llama", "d5a947d8fbbbc4fc14f45e36031b97c07cccd121/capsule_231x87.jpg"],
+  ["513710", "SCUM", "93c390ab3669680cc6068d900d9ec61a0a913391/capsule_231x87.jpg"],
+  ["814380", "Sekiro™: Shadows Die Twice - GOTY Edition", "capsule_231x87.jpg"],
+  ["3844970", "Burglin' Gnomes", "e41b58cdb34075d167e6905d090cd0a7f69c2254/capsule_231x87.jpg"],
+  ["753640", "Outer Wilds", "c3b501a7177b6c902c69565366d4c5f4b82f23fe/capsule_231x87.jpg"],
+  ["4508340", "NTE: Neverness to Everness", "6399502c3b7084b2b368b5b5602f996975d25e02/capsule_231x87.jpg"],
+  ["255710", "Cities: Skylines", "4cf458b43b41e4f86d3e4e604e7a7577c7926b01/capsule_231x87.jpg"],
+  ["502500", "ACE COMBAT™ 7: SKIES UNKNOWN", "capsule_231x87.jpg"],
+  ["5355460", "That Damn Grass", "3d6711fcb114a12f03e6ae376f3a82a777419998/capsule_231x87.jpg"],
+  ["2486820", "Sonic Racing: CrossWorlds", "f31c4fd3564ba4998dbfd5fb02fde3aef8aaf217/capsule_231x87_alt_assets_20.jpg"],
+  ["586140", "BlazBlue Centralfiction", "capsule_231x87.jpg"],
+  ["529340", "Victoria 3", "59cd13f0a9b24fe3e1de7d3fb915c60d2193aa58/capsule_231x87.jpg"],
+  ["899440", "GOD EATER 3", "capsule_231x87.jpg"],
+  ["990080", "Hogwarts Legacy", "4617336bf98ab04289173328838f18303673457f/capsule_231x87.jpg"],
+  ["3493540", "Transport Fever 3", "e67abf270c1db285387ef9787e783dcb3dd89823/capsule_231x87.jpg"],
+  ["3920610", "FATAL FRAME II: Crimson Butterfly REMAKE", "95aebd7bc790bbc0150b7a366c002a73611a8901/capsule_231x87.jpg"],
+  ["1663850", "REPLACED", "dc8b06f173ef6404a646accdb0f5efe3824668ff/capsule_231x87.jpg"],
+  ["1912410", "Minecraft Dungeons II", "a189cb1a47d619baeb962ede3362330f81f24e5f/capsule_231x87.jpg"],
+  ["1857950", "VEIN", "a069097f0de9f4d47847a76523f22def0d0745f9/capsule_231x87_alt_assets_1.jpg"],
+  ["1432860", "Sun Haven", "capsule_231x87.jpg"],
+  ["223750", "DCS World Steam Edition", "capsule_231x87.jpg"],
+  ["1465360", "SnowRunner", "capsule_231x87.jpg"],
+  ["2071280", "Ravenswatch", "7c03b1bafb313fb04331fa735ec4101b2f812286/capsule_231x87.jpg"],
+  ["202970", "Call of Duty®: Black Ops II", "capsule_231x87.jpg"],
+  ["1551980", "Clive Barker's Hellraiser: Revival", "c8642c8c08272cb8646e851aa464a2e627438d19/capsule_231x87.jpg"],
+  ["4189120", "Debauchery & Magic", "c6cb0a1d455e09568e1aac5c0536c3e1c3813d61/capsule_231x87.jpg"],
+  ["1721470", "Poppy Playtime", "2d2d1f622b49c8589d67d294e790507715169220/capsule_231x87.jpg"],
+  ["2162800", "shapez 2 - Factory", "5cdaa9e8359c7c39de9b96aeba814616c59641cb/capsule_231x87.jpg"],
+  ["2524890", "Pixel Gun 3D: PC Edition", "d499397602e9614e6ec081a0cf6e03eb72fa29d4/capsule_231x87.jpg"],
+  ["1677310", "In Stars And Time", "capsule_231x87.jpg"],
+  ["346010", "Besiege", "c0baf8adef0b0c7221d0dc1a0ea7672554d6fa21/capsule_231x87.jpg"],
+  ["2358720", "Black Myth: Wukong", "b7f722ddd5e23503f598586aa3700dd4d827bb2d/capsule_231x87.jpg"],
+  ["3552140", "Retro Rewind - Video Store Simulator", "942cdcf14d5185e5f2f8e3999e79ab062b4aad22/capsule_231x87.jpg"],
+  ["1868140", "DAVE THE DIVER", "cfdc3d184fb5f3cbf9fff9b25bb1bce6f1baf673/capsule_231x87.jpg"],
+  ["1388880", "Doki Doki Literature Club Plus!", "68f86b3672d4c01a0b8bba990f5e9b7ef3c5e937/capsule_231x87.jpg"],
+  ["5366290", "ARES: THE IRON VANGUARD", "41b7815640e5833a34ec02aef2ebaa34e676a7e6/capsule_231x87.jpg"],
+  ["3280350", "DEATH STRANDING 2: ON THE BEACH", "6e07f61e2585bae97d2406d45666a7ee70543792/capsule_231x87.jpg"],
+  ["3905010", "ONE PIECE: Grand Gourmet", "4be1c8be5e3cbbcaa3f7183d5211dfa1c5b29088/capsule_231x87.jpg"],
+  ["3285880", "MONOMOON", "f952731af010fbb871ffcccf6a7c5ba56483bd51/capsule_231x87.jpg"],
+  ["304240", "Resident Evil", "capsule_231x87.jpg"],
+  ["1522160", "Disney Epic Mickey: Rebrushed", "capsule_231x87.jpg"],
+  ["1611600", "WARNO", "capsule_231x87.jpg"],
+  ["2634950", "Tokyo Xtreme Racer", "26e314a7da5d9af3afbba68efc0ae3e04cce3e36/capsule_231x87.jpg"],
+  ["2217000", "Rivals of Aether II", "1f72f39666e53ac54b8bef6bdada94d6198fcd04/capsule_231x87.jpg"],
+  ["2114740", "Blasphemous 2", "8dd2839fa91ada15f854a44863776f3436c652c2/capsule_231x87.jpg"],
+  ["2057760", "Esoteric Ebb", "0c8f3c4b30a022b6ce816096db0dfd385199226b/capsule_231x87.jpg"],
+  ["2835570", "Buckshot Roulette", "capsule_231x87.jpg"],
+  ["2475490", "Mouthwashing", "capsule_231x87.jpg"],
+  ["1343070", "Call to Arms: Panzer Elite", "09d12e4cf1c4593287ff239af49236bd20fdf820/capsule_231x87.jpg"],
+  ["2684630", "Endacopia", "5621eac53b3a30ea19bf9294d34ea1c7a4e95feb/capsule_231x87.jpg"],
+  ["368500", "Assassin's Creed® Syndicate", "capsule_231x87.jpg"],
+  ["212200", "Mabinogi", "035e3f24cf7e963600b9ea08c2ed7d6d0c52158d/capsule_231x87.jpg"],
+  ["3679080", "The Seven Deadly Sins: Origin", "f7ce109f339c8ad6c1f8839313c64806a9edc203/capsule_231x87.jpg"],
+  ["5326060", "Deforest a Planet", "a3030b07695de6afa9022cc653f586989efbf024/capsule_231x87.jpg"],
+  ["1133870", "Space Engineers 2", "e57219c2ebe77993a11870b3e10c23cacb64dbff/capsule_231x87_alt_assets_4.jpg"],
+  ["4294490", "KOTAMON: My Sis Found A Super-Rare Card In Her Cereal Box, So I Became A Garbage Man To Find The Entire Collection And Earn $1,000,000", "40d4e5b73d269b2e5b93202f43d65cf417862697/capsule_231x87.jpg"],
+  ["3218230", "ArcheAge Chronicles", "ae498bdbfdf5498ce0f2201779531b8c1043db5b/capsule_231x87.jpg"],
+  ["2133760", "Tiny Bookshop", "c4b48e332931007d7e6d295062cac226c40ab7a6/capsule_231x87.jpg"],
+  ["3832490", "Antivirus Survivors 2003 Professional", "3f005fe97af74d60d741d22cd930745790b56722/capsule_231x87_alt_assets_0.jpg"],
+  ["4200960", "Thief: The Dark Project Remastered", "0ddd4c2678f015941a27165e56d46329add30d2c/capsule_231x87.jpg"],
+  ["1782120", "ZERO Sievert", "6dc8b112ee80c42a8c998d7fb77a7e217023582b/capsule_231x87.jpg"],
+  ["2623190", "The Elder Scrolls IV: Oblivion Remastered", "4efc3257aabd776d4624da40146fb021d1ef5b38/capsule_231x87.jpg"],
+  ["3834090", "YAPYAP", "572e23522fedc8be0b352d3556f0119e1ca077ea/capsule_231x87.jpg"],
+  ["2670630", "Supermarket Simulator", "af5b359eff1a63720c22eb691a190501b5568571/capsule_231x87.jpg"],
+  ["2168680", "Nuclear Option", "712c0765e3f306ffdfb8d96ae3a624e27c4c57fa/capsule_231x87.jpg"],
+  ["1909950", "SUPER ROBOT WARS Y", "6e357840f716e46290edcb90bee69e83735025d6/capsule_231x87.jpg"],
+  ["3948120", "Scritchy Scratchy", "3d9dad2f02502bbe5c3d4b1566e5ee250d4a327f/capsule_231x87_alt_assets_0.jpg"],
+  ["339340", "Resident Evil 0", "capsule_231x87.jpg"],
+  ["2530980", "Tales of Graces f Remastered", "ea4cb2ef65329a3090aebb2095e5fef0539d56d6/capsule_231x87.jpg"],
+  ["2646460", "Soulmask", "d3fb1970e1ba3a14625220b18649177fdeb92c66/capsule_231x87.jpg"],
+  ["3061570", "Persona5: The Phantom X", "07b0e821002a9f6a2e2fe057de2f8eb860b85087/capsule_231x87.jpg"],
+  ["5020310", "Dub Together", "3751706f9d141dc87f2bfe5098d9f9f0170795ee/capsule_231x87.jpg"],
+  ["668580", "Atomic Heart", "capsule_231x87.jpg"],
+  ["4171850", "Trees Hate You", "920c6484630d673887ccd320fb7d5fd2ab860d8a/capsule_231x87.jpg"],
+  ["3293260", "Waterpark Simulator", "4c4ac1ddc5fc695f4a566f2e4d8cd1682233a708/capsule_231x87.jpg"],
+  ["2536520", "Diablo II: Resurrected – Infernal Edition", "2a400c5821131f4525919029b03adf1168fdffd3/capsule_231x87.jpg"],
+  ["544550", "Stationeers", "capsule_231x87.jpg"],
+  ["289650", "Assassin's Creed® Unity", "capsule_231x87.jpg"],
+  ["1574820", "Until Then", "capsule_231x87.jpg"],
+  ["1158850", "The Great Ace Attorney Chronicles", "capsule_231x87.jpg"],
+  ["637090", "BATTLETECH", "capsule_231x87.jpg"],
+  ["4678800", "Train Sim World® 7 ", "ca730229ba0764a0963592feab972e2c3b2e5999/capsule_231x87.jpg"],
+  ["1158160", "Coral Island", "ea478300bde19d14aefd8a1cf71cb39de6f04150/capsule_231x87_alt_assets_7.jpg"],
+  ["2525380", "Tomb Raider IV-VI Remastered", "40a0b53a061a9876030cea88b79e56eebf14aa56/capsule_231x87.jpg"],
+  ["2186990", "Fatekeeper", "5362e55b5299afd9a5b9edc084e7f68693e54a3f/capsule_231x87.jpg"],
+  ["3199170", "Blood Strike", "f7f59e110f6bcefd4b5856ac41cf5db43690a642/capsule_231x87.jpg"],
+  ["728880", "Overcooked! 2", "729e5b5ce6a2c529d104a37baec5bfe555c609e1/capsule_231x87.jpg"],
+  ["1569580", "Blue Prince", "4f81a42ebaca088b16d5501914c6885e49f6c411/capsule_231x87.jpg"],
+  ["5460910", "Mayday Airways", "5cc25914bf847bca9280caf44619415a50e6bcf0/capsule_231x87.jpg"],
+  ["254700", "Resident Evil 4 (2005)", "capsule_231x87.jpg"],
+  ["536270", "Ancestors: The Humankind Odyssey", "capsule_231x87.jpg"],
+  ["3419080", "The Regreening", "c090e9978e338974e9bc582d5baec022cc66a689/capsule_231x87.jpg"],
+  ["2315050", "We Were Here Tomorrow", "29b3686e4899db1ade7338c3cd2665a489647715/capsule_231x87_alt_assets_4.jpg"],
+  ["2331020", "Tales of Berseria Remastered", "adb323be9e0e0dddc664cbc6691fd8c5b10b59ec/capsule_231x87.jpg"],
+  ["5598710", "Million Layer Gift Simulator", "8c9652fab6860959be5eca15ed4a41a035430936/capsule_231x87.jpg"],
+  ["1783560", "The Last Caretaker", "510c957c49f2db52a9965a84a2189e65ca31aa37/capsule_231x87.jpg"],
+  ["238960", "Path of Exile", "36db623d3337b00788bc28606d926e2a4fbefab0/capsule_231x87.jpg"],
+  ["12200", "Bully: Scholarship Edition", "capsule_231x87.jpg"],
+  ["5458210", "How They Built the Pyramids", "f31c9674bd5815072cf534dffb64cad5a1a03456/capsule_231x87.jpg"],
+  ["268910", "Cuphead", "capsule_231x87.jpg"],
+  ["3314580", "Trash Day", "dcc96a6f2eee6a1f001ef6d00ca5d533d24338e8/capsule_231x87.jpg"],
+  ["1481170", "ZEPHON", "2ed920aa54cb8e0329ae2f06d03d1c0d368f6bf1/capsule_231x87.jpg"],
+  ["5499680", "Beer Thirty", "fb55540f5fe157fea9c776475be15b7e82185a02/capsule_231x87.jpg"],
+  ["1969370", "LEGO® Party!", "3111f3ef942ec1c342f019d26a2f9bae7a00940b/capsule_231x87.jpg"],
+  ["588430", "Fallout Shelter", "215588003e8684f96229d5d86dd1e837b3661a8d/capsule_231x87.jpg"],
+  ["2350790", "Moonlighter 2: The Endless Vault", "cec652d6a85f26a1db23bd26c5f5e8b2c69c4f6a/capsule_231x87.jpg"],
+  ["1206560", "WorldBox - God Simulator", "capsule_231x87.jpg"],
+  ["1985810", "Call of Duty®: Black Ops Cold War", "capsule_231x87.jpg"],
+  ["1547000", "Grand Theft Auto: San Andreas – The Definitive Edition", "capsule_231x87.jpg"],
+  ["2643390", "Star Trek: Voyager - Across the Unknown", "b7ef2f88f477e959dfea8adc8138073320c30250/capsule_231x87_alt_assets_6.jpg"],
+  ["860510", "Little Nightmares II", "capsule_231x87.jpg"],
+  ["389730", "TEKKEN 7", "capsule_231x87.jpg"],
+  ["282140", "SOMA", "c0bc2d011b98cdcd7c4c57f140a604da13014932/capsule_231x87.jpg"],
+  ["4411580", "Geareo", "e70a715cf0672034748f9d8a8c9849e7581a3f7a/capsule_231x87.jpg"],
+  ["2288630", "Taiko no Tatsujin: Rhythm Festival", "8174dc86b25acc82efb7fb7f1acfcb03536dd33e/capsule_231x87.jpg"],
+  ["5019180", "Epic Seven", "bb198e38698a469c0af46e637ce3aebe01f8aca3/capsule_231x87.jpg"],
+  ["265550", "Dead Rising 3 Apocalypse Edition", "capsule_231x87.jpg"],
+  ["738540", "Tales of Vesperia: Definitive Edition", "capsule_231x87.jpg"],
+  ["2385530", "PGA TOUR 2K25", "0da4393a00dc8bbf857cd725fb45814be20546a7/capsule_231x87.jpg"],
+  ["3315060", "Ledgerbound", "303ca2d7d99235282b64144fbc533699b99fc478/capsule_231x87.jpg"],
+  ["230290", "Universe Sandbox", "f0147deec513179fe638cb6d9e6f52571cecb915/capsule_231x87.jpg"],
+  ["4715160", "Finals Week ✍🏻", "afa322d51def66734299bdc72e4394cdc935b5c7/capsule_231x87_alt_assets_1.jpg"],
+  ["962130", "Grounded", "capsule_231x87.jpg"],
+  ["3681010", "Nioh 3", "19b0758706fefb5c06a6183365fd62dafe2bf914/capsule_231x87.jpg"],
+  ["1533390", "Gorilla Tag", "ed1ad82670e4e507ad949632f35915080d42ee90/capsule_231x87.jpg"],
+  ["775500", "SCARLET NEXUS", "capsule_231x87.jpg"],
+  ["4406280", "the cabin game", "b3f435f29345cfc7a6353c4ca2b35cee7331bd87/capsule_231x87.jpg"],
+  ["1282270", "Strinova", "8fc103547e349b6e82bd7688a7b531479a230ebf/capsule_231x87.jpg"],
+  ["5167550", "MAR: Millions Are Rising", "48e65b0349e967dba2f0d84cb2f25d9dd905b545/capsule_231x87.jpg"],
+  ["704850", "Thief Simulator", "capsule_231x87.jpg"],
+  ["1250410", "Microsoft Flight Simulator (2020) 40th Anniversary Edition", "capsule_231x87.jpg"],
+  ["5343400", "Car Flipper", "d52033a0b0e27ea19ef32d9dc568bdc04aaf923f/capsule_231x87.jpg"],
+  ["2400510", "Dungeons & Degenerate Gamblers", "capsule_231x87.jpg"],
+  ["620", "Portal 2", "bd23943dcd0280aa2cdc066e2f86d2185cfd4cce/capsule_231x87.jpg"],
+  ["2747330", "Species: Unknown", "bda34030a39cabb49f8a238b3733a1adb02a8d7c/capsule_231x87.jpg"],
+  ["371970", "Barony", "dbf26f8eaf1174caa3c266a5194734cdddc4e491/capsule_231x87.jpg"],
+  ["1321440", "Cassette Beasts", "capsule_231x87.jpg"]
+];
+const steamSeeds=STEAM_START.map(([id,name,path])=>({id,name,image:'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/'+id+'/'+path}));
+const validId = id => /^[1-9]\d{0,9}$/.test(String(id)) && Number(id)<=4294967295;
+const steamState = {
+  auth: STEAM_API_KEY?'pending':'not_configured', checked:null, lastSuccess:null,
+  since:Math.floor(Date.now()/1000)-86400, after:0, until:0, next:0, codes:new Map(), chartNames:new Map(),
+  changed:0, ranks:[], releases:[], popular:[], nextStore:0, nextChart:0,
+  prices:new Map(), paused:0
+};
+function steamText(raw,max=600){
+  return String(raw||'').slice(0,16000).replace(/<(?:br\s*\/?|\/li|\/p)>/gi,'\n')
+    .replace(/<[^>]*>/g,'').replace(/&(amp|quot|#39|apos|nbsp|lt|gt);/g,(_,s)=>({amp:'&',quot:'"',apos:"'",'#39':"'",nbsp:' ',lt:'<',gt:'>'}[s]))
+    .replace(/[ \t]+/g,' ').replace(/\n+/g,'\n').trim().slice(0,max);
+}
+function steamImage(raw){
+  try {const u=new URL(raw);return u.protocol==='https:' && /(^|\.)steamstatic\.com$/i.test(u.hostname)?u.href:'';}catch{return '';}
+}
+function steamInfo(d){
+  return {description:steamText(d.short_description),release:steamText(d.release_date?.date,60),
+    developer:steamText(d.developers?.join(', '),160),
+    minimum:steamText(d.pc_requirements?.minimum,1600),recommended:steamText(d.pc_requirements?.recommended,1600),
+    screenshots:(d.screenshots||[]).slice(0,4).map(s=>({thumb:steamImage(s.path_thumbnail),full:steamImage(s.path_full)})).filter(s=>s.thumb&&s.full)};
+}
+function steamStatus(){
+  const s=steamState;
+  return {configured:Boolean(STEAM_API_KEY),webApi:s.auth,lastAttempt:s.checked,lastSuccess:s.lastSuccess,
+    signals:s.changed,seedGames:steamSeeds.length,chartEntries:s.ranks.length,newReleases:s.releases.length,library:steamList('all').length};
+}
+function invalidateSteam(id){
+  for(const country of Object.keys(PS_LOCALE_MAP)){
+    steamState.prices.delete(country+':'+id);
+    apiCache.delete('steam_single_v8:'+country+':'+id);
+    if(VERIFIED_BY_STEAM_ID.has(id))apiCache.delete('source:'+country+':steam');
+  }
+}
+async function pollSteam(){
+  const s=steamState;
+  if(!STEAM_API_KEY || Date.now()<s.next)return;
+  s.next=Date.now()+900000;
+  s.checked=new Date().toISOString();
+  if(!s.after)s.until=Math.floor(Date.now()/1000);
+  const input={include_games:true,include_dlc:false,include_software:false,include_videos:false,include_hardware:false,
+    if_modified_since:s.since,last_appid:s.after,max_results:10000};
+  try{
+    // Never put a credential in URLs, console messages, browser payloads or redirects.
+    const r=await fetch('https://api.steampowered.com/IStoreService/GetAppList/v1/?input_json='+encodeURIComponent(JSON.stringify(input)),
+      {headers:{'x-webapi-key':STEAM_API_KEY},redirect:'error'});
+    if(!r.ok){s.auth='http_'+r.status;return;}
+    const result=(await r.json()).response;
+    if(!result || (!Array.isArray(result.apps) && Object.keys(result).length>0 && result.have_more_results!==false)){s.auth='bad_response';return;}
+    const apps=result.apps||[];
+    const known=new Set([...steamList('all').map(g=>g.id),...VERIFIED_BY_STEAM_ID.keys()]);
+    for(const a of apps){
+      const id=String(a.appid);
+      if(!validId(id))continue;
+      if(a.name && !known.has(id) && s.ranks.some(r=>String(r.appid)===id)){
+        if(s.chartNames.size>=200)s.chartNames.delete(s.chartNames.keys().next().value);
+        s.chartNames.set(id,{id,name:steamText(a.name,180),image:'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/'+id+'/capsule_231x87.jpg'});
+        known.add(id);
+      }
+      if(!known.has(id)||a.price_change_number==null)continue;
+      const code=String(a.price_change_number);
+      if((s.codes.has(id)&&s.codes.get(id)!==code)||(!s.codes.has(id)&&s.lastSuccess&&Number(a.last_modified)>=s.since)){invalidateSteam(id);s.changed++;}
+      s.codes.set(id,code);
+    }
+    const cursor=Number(result.last_appid||apps.at(-1)?.appid);
+    if(result.have_more_results && cursor>s.after){s.after=cursor;s.next=Date.now()+30000;}
+    else{s.since=Math.max(s.since,s.until-120);s.after=0;}
+    s.auth='ok';s.lastSuccess=new Date().toISOString();
+  }catch{s.auth='temporarily_unavailable';}
+}
+async function steamRows(filter,count){
+  const sort=filter==='newreleases'?'&sort_by=Released_DESC':'';
+  const r=await fetch('https://store.steampowered.com/search/results/?filter='+filter+'&category1=998'+sort+'&start=0&count='+count+'&cc=US&l=english&infinite=1');
+  if(!r.ok)return [];
+  const html=(await r.json()).results_html||'';
+  const rows=[];
+  for(const [card] of html.matchAll(/<a\s[\s\S]*?<\/a>/g)){
+    const id=card.match(/data-ds-itemkey="App_(\d+)"/)?.[1];
+    if(!validId(id)||/data-ds-descids="[^"]*\b3\b/.test(card))continue;
+    const name=steamText(card.match(/<span class="title">([^<]+)<\/span>/)?.[1],180);
+    const date=steamText(card.match(/class="search_released[^"]*">([^<]+)</)?.[1],40);
+    if(!name||/\b(?:demo|soundtrack|playtest|DLC|season pass)\b/i.test(name))continue;
+    if(filter==='newreleases' && (!Number.isFinite(Date.parse(date)) || Date.parse(date)>Date.now()))continue;
+    const image=steamImage(card.match(/class="search_capsule"><img src="([^"]+)"/)?.[1]);
+    rows.push({id,name,date,image});
+  }
+  return rows;
+}
+function refreshSteam(){
+  const s=steamState;
+  return shared('steam-refresh',async()=>{
+    const tasks=[];
+    if(Date.now()>=s.nextChart){
+      s.nextChart=Date.now()+3600000;
+      tasks.push((async()=>{
+        const r=await fetch('https://api.steampowered.com/ISteamChartsService/GetMostPlayedGames/v1/');
+        if(!r.ok)return;
+        const ranks=(await r.json())?.response?.ranks;
+        if(Array.isArray(ranks)&&ranks.length)s.ranks=ranks.slice(0,100);
+      })());
+    }
+    if(Date.now()>=s.nextStore){
+      s.nextStore=Date.now()+3600000;
+      tasks.push(steamRows('newreleases',60).then(rows=>{if(rows.length)s.releases=rows;}));
+      tasks.push(steamRows('topsellers',100).then(rows=>{if(rows.length)s.popular=rows;}));
+    }
+    await Promise.allSettled(tasks);
+    await pollSteam();
+  });
+}
+function steamList(view){
+  const s=steamState;
+  const pool=new Map(steamSeeds.map(g=>[g.id,g]));
+  for(const g of [...s.chartNames.values(),...s.popular,...s.releases])pool.set(g.id,g);
+  const chart=s.ranks.map(a=>({...pool.get(String(a.appid)),rank:Number(a.rank),peak:Number(a.peak_in_game),
+    rise:a.last_week_rank>0?Number(a.last_week_rank)-Number(a.rank):null})).filter(g=>g.id);
+  if(view==='played')return chart;
+  if(view==='trending')return chart.filter(g=>g.rise>0).sort((a,b)=>b.rise-a.rise);
+  if(view==='new')return s.releases;
+  const rows=view==='popular'?(s.popular.length?s.popular:steamSeeds.slice(0,100)):Array.from(pool.values());
+  return rows;
+}
+async function steamPrices(rows,country){
+  const state=steamState, cache=state.prices, now=Date.now(), currency=PS_LOCALE_MAP[country].currency;
+  const pending=rows.map(g=>g.id).filter(id=>!(cache.get(country+':'+id)?.until>now));
+  if(pending.length && now>=state.paused){
+    await shared('steam-grid:'+country+':'+pending.join(','),async()=>{
+      const r=await fetch('https://store.steampowered.com/api/appdetails?appids='+pending.join(',')+'&cc='+country+'&filters=price_overview');
+      if(r.status===429)state.paused=Date.now()+300000;
+      if(!r.ok)return;
+      const data=await r.json();
+      for(const id of pending){
+        const p=data[id]?.success && data[id]?.data?.price_overview;
+        const ok=p && p.currency===currency && Number.isSafeInteger(p.final)&&p.final>=0 && Number.isSafeInteger(p.initial)&&p.initial>0&&p.initial>=p.final;
+        const value=ok?{amount:p.final/100,regular:p.initial/100,currency,cut:Math.round((1-p.final/p.initial)*100),time:new Date(now).toISOString()}:null;
+        if(cache.size>=12000)cache.delete(cache.keys().next().value);
+        cache.set(country+':'+id,{until:now+(ok?600000:180000),value});
+      }
+    }).catch(()=>{});
+  }
+  return rows.map(g=>{
+    const rec=cache.get(country+':'+g.id);
+    return {...g,price:rec?.until>Date.now()?rec.value:null};
+  });
+}
+app.get('/api/steam/discover',async(req,res)=>{
+  try{
+    const country=String(req.query.country||DEFAULT_COUNTRY).toUpperCase();
+    const view=String(req.query.view||'all');
+    if(!['all','played','trending','popular','new','rotation'].includes(view))return res.sendStatus(400);
+    const warm=refreshSteam();
+    if(view!=='all'&&view!=='rotation'&&!steamList(view).length)await Promise.race([warm,new Promise(r=>setTimeout(r,1500))]);
+    const q=String(req.query.q||'').trim().toLowerCase();
+    const list=(view==='rotation'?steamSeeds:steamList(view)).filter(g=>!q || g.name.toLowerCase().includes(q));
+    const size=view==='rotation'?40:24;
+    const pages=Math.max(1,Math.ceil(list.length/size));
+    const page=Math.min(pages,Math.max(1,parseInt(req.query.page,10)||1));
+    const rows=list.slice((page-1)*size,page*size);
+    const items=await steamPrices(rows,country);
+    res.json({country,view,total:list.length,page,pages,items});
+  }catch{res.status(503).json({error:'Steam discovery unavailable'});}
+});
+
 app.get('/api/health', (req, res) => {
+  refreshSteam().catch(()=>{});
   res.json({
     ok: true,
     service: 'GamePulse Unified Backend',
     buildVersion: BUILD_VERSION,
     defaultCountry: DEFAULT_COUNTRY,
+    steamConfigured:Boolean(STEAM_API_KEY),
+    steam: steamStatus(),
     itadConfigured: Boolean(ITAD_API_KEY),
     physicalLiveConfigured: Boolean(SERPAPI_KEY),
     verifiedRegistryCount: VERIFIED_PRODUCT_REGISTRY.length,
@@ -836,9 +1656,8 @@ app.get('/api/steam/batch', async (req, res) => {
       if (po && typeof po.final === 'number' && po.final > 0) {
         const finalPrice = +(po.final / 100).toFixed(2);
         const initialPrice = +(po.initial / 100).toFixed(2);
-        const regEntry = VERIFIED_BY_STEAM_ID.get(String(id));
-        const bounds = validatePriceBounds(finalPrice, po.currency, regEntry);
-        if (!bounds.ok) continue;
+        const bounds = validatePriceBounds(finalPrice, po.currency, null);
+        if (!bounds.ok || po.currency!==PS_LOCALE_MAP[country].currency) continue;
 
         prices[id] = {
           productId: String(id),
@@ -865,45 +1684,35 @@ app.get('/api/steam/batch', async (req, res) => {
 app.get('/api/game/:appId', async (req, res) => {
   try {
     const appId = String(req.params.appId || '').trim();
-    if (!/^\d+$/.test(appId)) return res.status(400).json({ error: 'Invalid Steam appId' });
+    if (!validId(appId)) return res.status(400).json({ error: 'Invalid Steam appId' });
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
 
     const cacheKey = `steam_single_v8:${country}:${appId}`;
     const cached = getCached(cacheKey);
     if (cached) return res.json(cached);
 
+    const result=await shared('details:'+cacheKey,async()=>{
     const [detailsRes, playersRes] = await Promise.all([
-      fetch(`https://store.steampowered.com/api/appdetails?appids=${appId}&cc=${encodeURIComponent(country)}`),
+      fetch(`https://store.steampowered.com/api/appdetails?appids=${appId}&cc=${encodeURIComponent(country)}&l=english`),
       fetch(`https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/?appid=${appId}`).catch(() => null),
     ]);
 
     if (!detailsRes.ok) throw new Error(`Steam details ${detailsRes.status}`);
     const detailsJson = await detailsRes.json();
     const gameData = detailsJson?.[appId]?.success ? detailsJson[appId].data : null;
-    if (!gameData) return res.status(404).json({ error: 'Steam game not found' });
+    if (!gameData || gameData.type!=='game' || String(gameData.steam_appid)!==appId) return null;
 
-    const po = gameData.price_overview || null;
-    const isFree = Boolean(gameData.is_free);
-    const priceAmt = isFree ? 0 : po ? +(po.final / 100).toFixed(2) : null;
-    const regularAmt = isFree ? 0 : po ? +(po.initial / 100).toFixed(2) : priceAmt;
-    const currency = po?.currency || (country === 'IN' ? 'INR' : 'USD');
-
-    const regEntry = VERIFIED_BY_STEAM_ID.get(appId);
-    if (priceAmt !== null) {
-      const bounds = validatePriceBounds(priceAmt, currency, regEntry);
-      if (!bounds.ok) {
-        return res.json({
-          appId,
-          verified: false,
-          priceStatus: 'unavailable',
-          rejectedReason: bounds.reason,
-        });
-      }
-    }
-
+    const currency=PS_LOCALE_MAP[country].currency;
+    const raw=gameData.price_overview;
+    const po=raw?.currency===currency && Number.isSafeInteger(raw.final) && raw.final>=0 &&
+      Number.isSafeInteger(raw.initial) && raw.initial>=raw.final ? raw:null;
+    const isFree=gameData.is_free===true && !raw;
+    const priceAmt=isFree?0:po?po.final/100:null;
+    const regularAmt=isFree?0:po?po.initial/100:null;
+    const pos=steamSeeds.findIndex(g=>g.id===appId);
     let currentPlayers = 0;
     if (playersRes && playersRes.ok) {
-      const pJson = await playersRes.json();
+      const pJson = await playersRes.json().catch(()=>null);
       currentPlayers = pJson?.response?.player_count || 0;
     }
 
@@ -912,7 +1721,9 @@ app.get('/api/game/:appId', async (req, res) => {
       appId,
       productId: appId,
       title: gameData.name,
-      image: gameData.header_image,
+      image: steamImage(gameData.header_image),
+      info:steamInfo(gameData),
+      historyPage:pos<0?null:1+Math.floor(pos/40),
       isFree,
       verified: priceAmt !== null,
       liveDirect: priceAmt !== null,
@@ -927,7 +1738,10 @@ app.get('/api/game/:appId', async (req, res) => {
     };
 
     setCached(cacheKey, payload, 5 * 60 * 1000);
-    res.json(payload);
+    return payload;
+    });
+    if(!result)return res.status(404).json({error:'Steam game not found'});
+    res.json(result);
   } catch (err) {
     res.status(500).json({ error: 'Price service unavailable' });
   }
@@ -951,10 +1765,10 @@ app.get('/api/steam/search', async (req, res) => {
 
     const nowIso = new Date().toISOString();
     const results = (sJson.items || [])
-      .filter((it) => it.type === 'app' && classifyBaseGameTitleMatch(it.name, '').ok)
+      .filter((it) => validId(it.id) && it.type === 'app' && classifyBaseGameTitleMatch(it.name, '').ok)
       .slice(0, 12)
       .map((it) => {
-        const hasPrice = it.price && typeof it.price.final === 'number';
+        const hasPrice = it.price?.currency===PS_LOCALE_MAP[country].currency && Number.isFinite(it.price.final) && it.price.final>=0;
         return {
           appId: String(it.id),
           title: it.name,
@@ -2281,6 +3095,7 @@ function catalogXbox(country) {
   return source(country,'xbox',()=>getXboxProducts(VERIFIED_PRODUCT_REGISTRY.map(e=>e.xboxBigId).filter(Boolean),country));
 }
 app.get('/api/catalog/live-prices', async (req, res) => {
+  refreshSteam().catch(()=>{});
   try {
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
     const steamIds = VERIFIED_PRODUCT_REGISTRY.map(e=>e.steamAppId).filter(Boolean);
@@ -2316,7 +3131,7 @@ app.get('/api/catalog/live-prices', async (req, res) => {
       if (sPo?.currency === PS_LOCALE_MAP[country].currency && typeof sPo.final === 'number' && sPo.final > 0) {
         const sPrice = +(sPo.final / 100).toFixed(2);
         const sReg = +(sPo.initial / 100).toFixed(2) || sPrice;
-        if (validatePriceBounds(sPrice, sPo.currency, entry).ok) {
+        if (Number.isFinite(sPrice) && sReg>=sPrice) {
           const sCut = sPo.discount_percent || 0;
           stores.steam = {
             productId: entry.steamAppId,
@@ -2521,6 +3336,7 @@ app.delete('/api/alerts', (req, res) => {
 // =====================================================================
 loadConsoleLows().then(() => {
   app.listen(PORT, () => {
+    refreshSteam().catch(()=>{});
     console.log(`GamePulse Unified Backend (${BUILD_VERSION}) running on http://localhost:${PORT}`);
   });
 });
