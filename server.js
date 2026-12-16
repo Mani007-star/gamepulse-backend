@@ -1,6 +1,6 @@
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
- * Build: v2026.12.16-sync-r9.1
+ * Build: v2026.12.16-sync-r9.2
  * ----------------------------------------------------------------
  * Features:
  *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Concept ID & Regional Product IDs)
@@ -65,7 +65,7 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
-const BUILD_VERSION = 'v2026.12.16-sync-r9.1';
+const BUILD_VERSION = 'v2026.12.16-sync-r9.2';
 
 // =====================================================================
 // In-Memory TTL Cache (v8 — purged on restart & validated on read/write)
@@ -971,8 +971,11 @@ app.get('/api/steam/search', async (req, res) => {
 // 3. REAL-TIME REGIONAL EPIC GAMES PRICING BY TITLE (ITAD v2 - Base Game Verified)
 // =====================================================================
 function epicOffer(row,country) {
-  return row?.deals?.find(d=> (d.shop?.name ? /^epic(?:games)?(?:store)?$/i.test(String(d.shop?.name||'').replace(/\s/g,'')) : Number(d.shop?.id) === 16) &&
-    d.price?.currency === PS_LOCALE_MAP[country].currency);
+  // ITAD shop 16. Do not substitute the first deal from another shop.
+  if (!Array.isArray(row?.deals)) return undefined;
+  return row.deals.find(d => Number(d?.shop?.id) === 16 &&
+    d.price?.currency === PS_LOCALE_MAP[country]?.currency &&
+    Number.isFinite(d.price.amount) && d.price.amount > 0);
 }
 app.get('/api/epic/price', async (req, res) => {
   try {
@@ -990,11 +993,11 @@ app.get('/api/epic/price', async (req, res) => {
     const lookupRes = await fetch(
       `https://api.isthereanydeal.com/games/lookup/v1?key=${encodeURIComponent(ITAD_API_KEY)}&title=${encodeURIComponent(q)}`
     );
-    if (!lookupRes.ok) return res.json({ live: false, verified: false, priceStatus: 'unavailable', country });
+    if (!lookupRes.ok) return res.json({ live: false, verified: false, priceStatus: 'unavailable', country, rejectedReason: 'lookup_http_' + lookupRes.status });
     const lookupJson = await lookupRes.json();
     const gameNode = lookupJson?.game;
     const gameId = gameNode?.id;
-    if (!gameId) return res.json({ live: false, verified: false, priceStatus: 'unavailable', country });
+    if (!gameId) return res.json({ live: false, verified: false, priceStatus: 'unavailable', country, rejectedReason: 'title_not_found' });
 
     if (gameNode.type && String(gameNode.type).toLowerCase() !== 'game') {
       return res.json({
@@ -1018,19 +1021,19 @@ app.get('/api/epic/price', async (req, res) => {
     }
 
     const pricesRes = await fetch(
-      `https://api.isthereanydeal.com/games/prices/v3?shops=16&key=${encodeURIComponent(ITAD_API_KEY)}&country=${country}`,
+      `https://api.isthereanydeal.com/games/prices/v3?key=${encodeURIComponent(ITAD_API_KEY)}&country=${country}&shops=16`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify([gameId]),
       }
     );
-    if (!pricesRes.ok) return res.json({ live: false, verified: false, priceStatus: 'unavailable', country });
+    if (!pricesRes.ok) return res.json({ live: false, verified: false, priceStatus: 'unavailable', country, rejectedReason: 'prices_http_' + pricesRes.status });
     const pricesJson = await pricesRes.json();
     const entry = Array.isArray(pricesJson) ? pricesJson[0] : null;
     const epicDeal = epicOffer(entry,country);
     if (!epicDeal || typeof epicDeal.price?.amount !== 'number' || epicDeal.price.amount <= 0) {
-      return res.json({ live: false, verified: false, priceStatus: 'unavailable', country });
+      return res.json({ live: false, verified: false, priceStatus: 'unavailable', country, rejectedReason: 'no_matching_epic_price' });
     }
 
     const bounds = validatePriceBounds(epicDeal.price.amount, epicDeal.price.currency, regEntry);
@@ -1101,7 +1104,11 @@ async function parseXboxProduct(product, market = 'IN', expectedTitle = '') {
     allAvails.find(
       (a) =>
         a.Actions?.includes('Purchase') &&
-        !a.Actions?.includes('Redeem') &&
+        // Xbox paid purchases can support Redeem on the same availability.
+        a.OrderManagementData?.Price?.CurrencyCode === PS_LOCALE_MAP[market]?.currency &&
+        !(Date.parse(a.Conditions?.StartDate) > Date.now()) &&
+        !(Date.parse(a.Conditions?.EndDate) <= Date.now()) &&
+        !/game\s*pass|9nqpsl29bfff|cfq7ttc0k6l8|subscription/i.test(JSON.stringify([a.RemediationRequired,a.Conditions])) &&
         a.OrderManagementData?.Price &&
         typeof a.OrderManagementData.Price.ListPrice === 'number' &&
         a.OrderManagementData.Price.ListPrice > 0
@@ -2190,7 +2197,7 @@ async function fetchEpicBatchByTitles(entries, country = DEFAULT_COUNTRY) {
   if (itadIds.length > 0) {
     try {
       const pRes = await fetch(
-        `https://api.isthereanydeal.com/games/prices/v3?shops=16&key=${encodeURIComponent(ITAD_API_KEY)}&country=${encodeURIComponent(country)}`,
+        `https://api.isthereanydeal.com/games/prices/v3?key=${encodeURIComponent(ITAD_API_KEY)}&country=${encodeURIComponent(country)}&shops=16`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
