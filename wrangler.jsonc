@@ -1,0 +1,19 @@
+{
+  "name": "gamepulse",
+  "main": "worker/worker.mjs",
+  "compatibility_date": "2026-12-15",
+  "workers_dev": true,
+  "keep_vars": true,
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true },
+    "traces": { "enabled": false }
+  },
+  "kv_namespaces": [
+    {
+      "binding": "GAMEPULSE_PRICES",
+      "id": "36ae0867b80e4b23a306fcf6eacca055"
+    }
+  ],
+  "triggers": { "crons": ["*/15 * * * *"] }
+}
