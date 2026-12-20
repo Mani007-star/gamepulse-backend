@@ -7,6 +7,7 @@ const entry={title:'The Witcher 3: Wild Hunt',slug:'the-witcher-3-wild-hunt',ste
 const endDate=new Date(Date.now()+3600000).toISOString();
 function fixture() {
   return {id:'9064fdd49de04718abe631788ad5a759',title:entry.title+' — Remastered',
+    status:'ACTIVE',isCodeRedemptionOnly:false,effectiveDate:new Date(0).toISOString(),expiryDate:null,
     offerType:'BASE_GAME',categories:[{path:'games'}],productSlug:entry.slug,
     price:{totalPrice:{currencyCode:'INR',currencyInfo:{decimals:2},originalPrice:10000,discountPrice:1234},
       lineOffers:[{appliedRules:[{endDate}]}]}};
@@ -21,6 +22,31 @@ test('matches the renamed Witcher base offer and converts minor units exactly',(
   assert.equal(offer.regular,100);
   assert.equal(offer.cut,88);
 });
+test('a priced, active listing must also be available to buy',()=>{
+  const row=fixture();
+  const now=Date.now();
+  const check=patch=>storeQuote(entry,[{...row,...patch}],'IN','INR',now);
+  assert.equal(check({effectiveDate:new Date(now).toISOString()}).epicPurchaseVerified,true);
+  for(const patch of [
+    {status:'INACTIVE'}, {status:undefined}, {isCodeRedemptionOnly:true},
+    {isCodeRedemptionOnly:undefined}, {effectiveDate:'invalid'}, {effectiveDate:null},
+    {effectiveDate:new Date(now+1).toISOString()}, {expiryDate:'invalid'}, {expiryDate:new Date(now).toISOString()}
+  ])assert.equal(check(patch),undefined);
+  // An ineligible prior listing must not make the new retail listing ambiguous.
+  assert.equal(quote({...row,id:'keys',isCodeRedemptionOnly:true},row).productId,row.id);
+});
+
+test('a published Epic price expires at the earlier of the sale and listing deadlines',()=>{
+  const row=fixture();
+  row.expiryDate=new Date(Date.parse(endDate)-60000).toISOString();
+  assert.equal(quote(row).expiresAt,row.expiryDate);
+  row.expiryDate=new Date(Date.parse(endDate)+60000).toISOString();
+  assert.equal(quote(row).expiresAt,endDate);
+  row.price.totalPrice.discountPrice=row.price.totalPrice.originalPrice;
+  row.price.lineOffers=[];
+  assert.equal(quote(row).expiresAt,row.expiryDate);
+});
+
 test('rejects edition swaps, ambiguous offers, add-ons, wrong currencies and expired sales',()=>{
   const row=fixture();
   assert.equal(quote(row,row),undefined);

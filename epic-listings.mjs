@@ -169,3 +169,9 @@ const listings = [
 export const epicListings = new Map(listings.map(([slug, offerId, page, title]) =>
   [slug, {offerId, page, title, url: 'https://store.epicgames.com/en-US/p/' + page}])
 );
+
+// Epic still publishes a list price for this code-only listing. A price feed
+// cannot establish a sale. A new direct offer with purchase eligibility can.
+export function requiresEpicPurchaseCheck(slug) {
+  return epicListings.get(slug)?.offerId === '5ce7e46378254948a5eb921ca32cf569';
+}
