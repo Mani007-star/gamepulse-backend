@@ -63,7 +63,7 @@ export async function recoverMarket(catalog,map,region,previous,merge,request=fe
         }
       }catch(error){
         info.error=storeError(error);
-        if(error.status===429)break;
+        if(error.status===429 || (store==='epic' && error.status===403))break;
       }
     }
   }

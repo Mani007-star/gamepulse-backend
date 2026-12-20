@@ -1,3 +1,4 @@
+import {epicListings} from '../epic-listings.mjs';
 import {steamCorrections,requiresPackage} from '../steam-pricing.mjs';
 import {readStore,storeError} from '../epic-pricing.mjs';
 import {recoverMarket,steamRecovery,validAlternative} from './store-recovery.mjs';
@@ -9,7 +10,7 @@ const DEFAULT_BACKEND_URL = 'https://gamepulse-backend-ycvb.onrender.com';
 const DEFAULT_FALLBACK_COUNTRY = 'IN';
 const MIN_INDEXABLE_PSEO_GAMES = 3;
 const GOOGLE_SITE_VERIFICATION_TOKEN = 'cnETD4-Ok6V33SLq3oYhHySgx-ccodfOnNGt4BHyroo';
-const BUILD_VERSION = 'r22.3';
+const BUILD_VERSION = 'r22.4';
 
 function getTodayIsoDate() {
   return new Date().toISOString().slice(0, 10);
@@ -998,6 +999,7 @@ function registerCatalogGame(raw) {
   const game = {
     ...raw,
     slug,
+    epicPage: epicListings.get(slug)?.page,
     xboxBigId: raw.xboxBigId || XBOX_CATALOG[slug]?.[0] || null,
     xboxTitle: raw.xboxTitle || XBOX_CATALOG[slug]?.[1] || null,
     psConceptId: mapping?.psConceptId || null,
@@ -1265,7 +1267,7 @@ async function readSnapshot(r,env){
 const epicEditions=new Map([
   ['horizon-zero-dawn-complete-edition',{
     game:GAMES_BY_SLUG.get('horizon-zero-dawn-remastered'),
-    productId:'ea784aaca7084a2792d961faa0f5d5df', label:'Remastered Edition'
+    productId:epicListings.get('horizon-zero-dawn-remastered').offerId, label:'Remastered Edition'
   }]
 ]);
 function chooseRelatedEpic(link,region,previous,source){
@@ -1286,7 +1288,7 @@ function withEpicEdition(g,region,row,map,live){
   return {...row,epicAlternative:{
     title:link.label,price:offer.price,currency:offer.currency,country:region.code,
     verifiedAt:offer.verifiedAt,expiresAt:offer.expiresAt,
-    url:'https://store.epicgames.com/en-US/p/'+link.game.slug
+    url:epicListings.get(link.game.slug).url
   }};
 }
 async function detail(g,r,b,ctx,env,map,steamTask=null){
@@ -1712,7 +1714,7 @@ function buildSsrGameOffers(game, region, liveData = {}) {
       verified: Boolean(e),
       priceStatus: e ? 'live' : 'unverified',
       verifiedAt: e?.verifiedAt || null,
-      url: e?.url || `https://store.epicgames.com/en-US/browse?q=${encodeURIComponent(game.title)}`,
+      url: e?.url || epicListings.get(game.slug)?.url || `https://store.epicgames.com/en-US/browse?q=${encodeURIComponent(game.title)}`,
     });
   }
 
@@ -1912,7 +1914,7 @@ async function fetchSingleGameDeepLivePrices(game, region, backendUrl, ctx, env 
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (d && d.live && d.verified && typeof d.price === 'number') {
-            deep[key] = { epicSlug:d.epicSlug, matchedSteamId:d.matchedSteamId, country:d.country, expiresAt:d.expiresAt, title:d.title, subscriptionIncluded:d.subscriptionIncluded, isStandaloneBaseGame:d.isStandaloneBaseGame,
+            deep[key] = { epicSlug:d.epicSlug, matchedSteamId:d.matchedSteamId, matchedBy:d.matchedBy, country:d.country, expiresAt:d.expiresAt, title:d.title, subscriptionIncluded:d.subscriptionIncluded, isStandaloneBaseGame:d.isStandaloneBaseGame,
               productId: d.productId,
               price: d.price,
               regular: d.regular ?? d.price,
@@ -3002,7 +3004,7 @@ body>main{padding-top:14px!important}
       var VERIFIED_SLUG_IDS = boot.verifiedSlugProductIds || {};
       var BLOCKED_ADDON_IDS = new Set(boot.blockedXboxAddonIds || []);
       var BLOCKED_RETAILERS = boot.blockedPhysicalRetailers || [];
-      var BUILD_VER = boot.buildVersion || 'r22.3';
+      var BUILD_VER = boot.buildVersion || 'r22.4';
       var BACKEND_URL = stripTrailingSlashes(window.__GP_BACKEND_URL__ || '');
       var HAS_LIVE_BACKEND = Boolean(BACKEND_URL && BACKEND_URL.indexOf('localhost') === -1 && BACKEND_URL.indexOf('127.0.0.1') === -1);
 
@@ -3242,7 +3244,8 @@ body>main{padding-top:14px!important}
             liveDirect: Boolean(eOk),
             verified: Boolean(eOk),
             verifiedAt: eOk ? eCand.verifiedAt : null,
-            url: (eOk && eCand.url) || 'https://store.epicgames.com/en-US/browse?q=' + encodeURIComponent(game.title)
+            url: (eOk && eCand.url) || (game.epicPage ? 'https://store.epicgames.com/en-US/p/' + game.epicPage
+              : 'https://store.epicgames.com/en-US/browse?q=' + encodeURIComponent(game.title))
           });
         }
 
