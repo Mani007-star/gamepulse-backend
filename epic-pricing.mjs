@@ -92,7 +92,7 @@ export function createStoreCache(getCurrency, request=fetch) {
       return rows.length;
     } catch(error) {
       results.set(country,{time:new Date().toISOString(),requested:entries.length,error:storeError(error)});
-      if(error.status===429)pausedUntil=Date.now()+300000;
+      if(error.status===403||error.status===429)pausedUntil=Date.now()+300000;
     }
   }
   function once(key,work) {

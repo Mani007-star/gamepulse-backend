@@ -1,9 +1,11 @@
+import { addEpicMatches, exactGame, lookupTitles, regionalMatches } from './epic-backup.mjs';
+import { epicListings as reviewedEpicListings } from './epic-listings.mjs';
 import { steamCorrections, browseURL, steamPrice, steamAlternative } from './steam-pricing.mjs';
 import { createStoreCache, titleKey } from './epic-pricing.mjs';
 import { additions } from './worker/catalogue.mjs';
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
- * Build: r18-stores-r22.3
+ * Build: r18-stores-r22.4
  * ----------------------------------------------------------------
  * Features:
  *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Concept ID & Regional Product IDs)
@@ -68,7 +70,7 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
-const BUILD_VERSION = 'r18-stores-r22.3';
+const BUILD_VERSION = 'r18-stores-r22.4';
 
 // =====================================================================
 // In-Memory TTL Cache (v8 — purged on restart & validated on read/write)
@@ -1715,6 +1717,7 @@ app.get('/api/health', (req, res) => {
     steamConfigured:Boolean(STEAM_API_KEY),
     steam: steamStatus(),
     epic:{seedGames:epicSeeds.length,regionalPrices:getCached('epic-offers13:'+DEFAULT_COUNTRY)?.length||0,
+      backupMatches:epicMatchCounts(DEFAULT_COUNTRY),
       lastRequest:epicStore.diagnostics(DEFAULT_COUNTRY),directTargets:epicEntries.length,directPrices:epicEntries.filter(e=>epicStore.get(DEFAULT_COUNTRY,e.slug)).length},
     itadConfigured: Boolean(ITAD_API_KEY),
     physicalLiveConfigured: Boolean(SERPAPI_KEY),
@@ -2393,6 +2396,21 @@ async function epicPost(path,body){
  if(!r.ok)throw Error('pricing unavailable');
  return r.json();
 }
+async function lookupEpicTitle(title){
+ const key='epic-title:'+titleKey(title);
+ const prior=getCached(key);
+ if(prior)return prior;
+ return shared(key,async()=>{
+   if(!ITAD_API_KEY||Date.now()<epicPause)return null;
+   const result=await fetch('https://api.isthereanydeal.com/games/lookup/v1?key='+encodeURIComponent(ITAD_API_KEY)+'&title='+encodeURIComponent(title));
+   if(result.status===429)epicPause=Date.now()+300000;
+   if(!result.ok)return null;
+   const game=(await result.json())?.game;
+   if(!exactGame(game,title))return null;
+   setCached(key,game,21600000);
+   return game;
+ });
+}
 async function epicMatches(){
  await Promise.race([refreshSteam().catch(()=>{}),new Promise(r=>setTimeout(r,1800))]);
  const titles=[...new Map([...epicSeeds,...(getCached('epic-front13')||[])].map(g=>[g.slug,g])).values()];
@@ -2423,6 +2441,8 @@ async function epicMatches(){
    }
   }
  }
+ // A game can be listed under different Steam and Epic records.
+ await addEpicMatches(matches,epicEntries,ids=>epicPost('lookup/id/shop/16/v1',ids),lookupEpicTitle);
  const records=[...matches];
  if(records.length)setCached('epic-ids13',records,incomplete?180000:21600000);
  return records;
@@ -2457,10 +2477,10 @@ function epicWarm(country){
  if(!Object.hasOwn(PS_LOCALE_MAP,country))return;
  epicStore.refresh(country,epicEntries).catch(()=>{});
  const key='warm13:'+country;
- if(getCached(key))return;
+ if(getCached(key))return inFlight.get('epic-offers13:'+country)?.catch(()=>{});
  setCached(key,{},180000);
  epicFresh().catch(()=>{});
- epicRefresh(country).catch(()=>{});
+ return epicRefresh(country).catch(()=>{});
 }
 app.get('/api/epic/discover',async(req,res)=>{
  try{
@@ -2520,6 +2540,27 @@ function epicOffer(row,country) {
       ((d.regular.amount===0 && !d.expiry && !d.cut) ||
        (d.regular.amount>0 && d.cut===100 && Date.parse(d.expiry)>Date.now())))));
 }
+function epicMatchCounts(country){
+  const counts={epicId:0,epicTitle:0,steamId:0};
+  const matches=regionalMatches(getCached('epic-offers13:'+country),PS_LOCALE_MAP[country]?.currency);
+  for(const entry of VERIFIED_PRODUCT_REGISTRY){
+    const match=matches.get(String(entry.steamAppId));
+    if(match)counts[match.matchedBy||'steamId']++;
+  }
+  return counts;
+}
+function regionalEpicQuote(entry,match,country){
+  if(!match || !entry || String(match.steamId)!==String(entry.steamAppId) ||
+     match.price.currency!==PS_LOCALE_MAP[country].currency ||
+     !validatePriceBounds(match.price.amount,match.price.currency,{...entry,minPriceInr:null,minPriceUsd:null}).ok)return;
+  const listing=reviewedEpicListings.get(entry.slug);
+  return {live:true,verified:true,liveDirect:true,priceStatus:'live',isStandaloneBaseGame:true,
+    productId:match.gid,matchedSteamId:match.steamId,epicSlug:entry.slug,matchedBy:match.matchedBy||'steamId',
+    title:entry.title,storeTitle:listing?.title,country,
+    price:match.price.amount,regular:match.regular,cut:match.cut,currency:match.price.currency,url:listing?.url||match.url,
+    priceType:match.price.amount===0?(match.end?'giveaway':'free_to_play'):match.cut?'discounted':'standard',
+    verifiedAt:match.verifiedAt,expiresAt:match.end?new Date(match.end).toISOString():null};
+}
 app.get('/api/epic/price', async (req, res) => {
   try {
     const q=String(req.query.q||'').trim();
@@ -2530,57 +2571,39 @@ app.get('/api/epic/price', async (req, res) => {
       const direct=await epicStore.detail(country,regEntry);
       if(direct)return res.json(direct);
     }
-    if(!ITAD_API_KEY || Date.now()<epicPause)return res.json({live:false,verified:false,priceStatus:'unverified'});
     const cacheKey = `epic_price_v8:${country}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
-    if (cached && (!cached.expiresAt||Date.parse(cached.expiresAt)>Date.now())) return res.json(cached);
-
-    const lookupRes = await fetch(
-      `https://api.isthereanydeal.com/games/lookup/v1?key=${encodeURIComponent(ITAD_API_KEY)}&title=${encodeURIComponent(q)}`
-    );
-    if(lookupRes.status===429)epicPause=Date.now()+300000;
-    if (!lookupRes.ok) return res.json({ live: false, verified: false, priceStatus: 'unverified', country, rejectedReason: 'lookup_http_' + lookupRes.status });
-    const lookupJson = await lookupRes.json();
-    const gameNode = lookupJson?.game;
-    const gameId = gameNode?.id;
-    if (!gameId) return res.json({ live: false, verified: false, priceStatus: 'unverified', country, rejectedReason: 'title_not_found' });
-
-    if (gameNode.type && String(gameNode.type).toLowerCase() !== 'game') {
-      return res.json({
-        live: false,
-        verified: false,
-        priceStatus: 'unverified',
-        country,
-        rejectedReason: `itad_non_game_type:${gameNode.type}`,
-      });
+    if (usablePrice(cached))return res.json(cached);
+    if(regEntry?.steamAppId){
+      const match=regionalMatches(getCached('epic-offers13:'+country),PS_LOCALE_MAP[country].currency).get(String(regEntry.steamAppId));
+      const quote=regionalEpicQuote(regEntry,match,country);
+      if(quote)return res.json(quote);
     }
-    const titleCheck = classifyBaseGameTitleMatch(gameNode.title, q, regEntry?.altTitles || []);
-    if (!titleCheck.ok || titleCheck.isPremium || titleKey(gameNode.title)!==titleKey(q)) {
-      return res.json({
-        live: false,
-        verified: false,
-        priceStatus: 'unverified',
-        country,
-        rejectedReason: titleCheck.reason,
-      });
-    }
+    if(!ITAD_API_KEY || Date.now()<epicPause)return res.json({live:false,verified:false,priceStatus:'unverified'});
 
-    const pricesRes = await fetch(
-      `https://api.isthereanydeal.com/games/prices/v3?key=${encodeURIComponent(ITAD_API_KEY)}&country=${country}&shops=16`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify([gameId]),
-      }
-    );
-    if(pricesRes.status===429)epicPause=Date.now()+300000;
-    if (!pricesRes.ok) return res.json({ live: false, verified: false, priceStatus: 'unverified', country, rejectedReason: 'prices_http_' + pricesRes.status });
-    const pricesJson = await pricesRes.json();
-    const entry = Array.isArray(pricesJson) ? pricesJson.find(row=>row.id===gameId) : null;
-    const epicDeal = epicOffer(entry,country);
-    if (!epicDeal || typeof epicDeal.price?.amount !== 'number' || epicDeal.price.amount < 0) {
-      return res.json({ live: false, verified: false, priceStatus: 'unverified', country, rejectedReason: 'no_matching_epic_price' });
+    // Compare the catalogue title and reviewed Epic name in a single price request.
+    const titles=regEntry?lookupTitles(regEntry):[q];
+    const games=new Map();
+    const candidates=await Promise.all(titles.map(title=>lookupEpicTitle(title).catch(()=>null)));
+    for(const [index,title] of titles.entries()){
+      const game=candidates[index];
+      if(!game)continue;
+      const check=classifyBaseGameTitleMatch(game.title,title);
+      if(check.ok&&!check.isPremium)games.set(game.id,{game,check});
     }
+    if(!games.size)return res.json({live:false,verified:false,priceStatus:'unverified',country,rejectedReason:'no_exact_epic_title'});
+    const prices=await epicPost('games/prices/v3?country='+country+'&shops=16',[...games.keys()]);
+    let epicDeal,gameId,gameNode,titleCheck;
+    for(const [id,{game,check}] of [...games].reverse()){
+      const deal=epicOffer(Array.isArray(prices)?prices.find(row=>row.id===id):null,country);
+      if(!deal)continue;
+      epicDeal=deal;
+      gameId=id;
+      gameNode=game;
+      titleCheck=check;
+      break;
+    }
+    if(!epicDeal)return res.json({live:false,verified:false,priceStatus:'unverified',country,rejectedReason:'no_matching_epic_price'});
 
     const bounds = validatePriceBounds(epicDeal.price.amount, epicDeal.price.currency, regEntry && {...regEntry,minPriceInr:null,minPriceUsd:null});
     if (!bounds.ok) {
@@ -2595,10 +2618,10 @@ app.get('/api/epic/price', async (req, res) => {
       priceStatus: 'live',
       isStandaloneBaseGame: true,
       epicSlug:regEntry?.slug, productId: gameId,
-      title: gameNode.title || q,
+      title: regEntry?.title || gameNode.title, storeTitle:gameNode.title,matchedBy:'exactTitle',
       edition: titleCheck.edition,
       expiresAt: epicDeal.expiry || null,
-          priceType: epicDeal.price.amount===0 ? (epicDeal.expiry?'giveaway':'free_to_play') : cut > 0 ? 'discounted' : 'standard',
+      priceType: epicDeal.price.amount===0 ? (epicDeal.expiry?'giveaway':'free_to_play') : cut > 0 ? 'discounted' : 'standard',
       format: 'Digital',
       condition: 'New',
       country,
@@ -2607,7 +2630,7 @@ app.get('/api/epic/price', async (req, res) => {
       cut,
       currency: epicDeal.price.currency,
       historyLow: epicDeal.price.amount,
-      url: epicDeal.url || '',
+      url: reviewedEpicListings.get(regEntry?.slug)?.url || epicDeal.url || '',
       verifiedAt: nowIso,
       fetchedAt: nowIso,
     };
@@ -3927,7 +3950,7 @@ app.get('/api/catalog/live-prices', async (req, res) => {
   refreshSteam().catch(()=>{});
   try {
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
-    epicWarm(country);
+    const backupTask=epicWarm(country);
     const steamIds = VERIFIED_PRODUCT_REGISTRY.map(e=>e.steamAppId).filter(Boolean);
 
 
@@ -3938,7 +3961,8 @@ app.get('/api/catalog/live-prices', async (req, res) => {
       steam:source(country,'steam',()=>regionalSteamBatch(steamIds,country)),
       xbox:catalogXbox(country),
       ps:source(country,'ps',()=>fetchPsDealsBatch(country)),
-      epic:epicStore.refresh(country,epicEntries)
+      epic:epicStore.refresh(country,epicEntries),
+      backup:backupTask
     };
     const results = {};
     const complete = Promise.all(Object.entries(tasks).map(async ([name,p])=>{results[name]=await p;}));
@@ -3951,7 +3975,7 @@ app.get('/api/catalog/live-prices', async (req, res) => {
     const xboxProducts = xboxSnapshot(country);
     const psDealsMap = {...results.ps?.data,...psExpansion(country)};
 
-    const bySteamId=new Map((getCached('epic-offers13:'+country)||[]).filter(x=>x.steamId&&(!x.end||x.end>Date.now())).map(x=>[String(x.steamId),x]));
+    const bySteamId=regionalMatches(getCached('epic-offers13:'+country), PS_LOCALE_MAP[country].currency);
     const xboxByBigId = new Map(xboxProducts.filter((p) => p.isStandaloneBaseGame && p.price).map((p) => [p.bigId, p]));
     const bySlug = {};
     const previous=lastVerified.get(country)||new Map();
@@ -4033,12 +4057,9 @@ app.get('/api/catalog/live-prices', async (req, res) => {
       const match=bySteamId.get(String(entry.steamAppId));
       if(direct)stores.epic=direct;
       else if(usablePrice(cachedEpic)&&cachedEpic.epicSlug===entry.slug)stores.epic=cachedEpic;
-      else if(match&&match.price.currency===PS_LOCALE_MAP[country].currency&&
-              validatePriceBounds(match.price.amount,match.price.currency,{...entry,minPriceInr:null,minPriceUsd:null}).ok){
-        stores.epic={productId:match.gid,matchedSteamId:match.steamId,epicSlug:entry.slug,verified:true,liveDirect:true,
-         price:match.price.amount,regular:match.regular,cut:match.cut,currency:match.price.currency,url:match.url,
-         priceType:match.price.amount===0?(match.end?'giveaway':'free_to_play'):match.cut?'discounted':'standard',
-         verifiedAt:match.verifiedAt,expiresAt:match.end?new Date(match.end).toISOString():null};
+      else {
+        const offer=regionalEpicQuote(entry,match,country);
+        if(offer)stores.epic=offer;
       }
       const prev=previous.get(entry.slug)||{};
       for(const key of ['xbox','steam','ps','epic']){
