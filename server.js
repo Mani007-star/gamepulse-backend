@@ -1,11 +1,11 @@
 import { addEpicMatches, exactGame, lookupTitles, regionalMatches } from './epic-backup.mjs';
-import { epicListings as reviewedEpicListings, requiresEpicPurchaseCheck, epicReviewReason } from './epic-listings.mjs';
+import { epicListings as reviewedEpicListings, requiresEpicPurchaseCheck, epicReviewReason, indiaEpicEdition, indiaProducts } from './epic-listings.mjs';
 import { steamCorrections, browseURL, steamPrice, steamAlternative, steamRestriction } from './steam-pricing.mjs';
 import { createStoreCache, titleKey } from './epic-pricing.mjs';
 import { additions } from './worker/catalogue.mjs';
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
- * Build: r18-stores-r22.6
+ * Build: r18-stores-r22.7
  * ----------------------------------------------------------------
  * Features:
  *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Concept ID & Regional Product IDs)
@@ -70,7 +70,7 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
-const BUILD_VERSION = 'r18-stores-r22.6';
+const BUILD_VERSION = 'r18-stores-r22.7';
 
 // =====================================================================
 // In-Memory TTL Cache (v8 — purged on restart & validated on read/write)
@@ -233,7 +233,7 @@ for(const e of [...expansion, ...additions])VERIFIED_PRODUCT_REGISTRY.push({...e
 const editionListings=[{"id":"gp-grand-theft-auto-the-trilogy-the-definitive-edition","slug":"grand-theft-auto-the-trilogy-the-definitive-edition","title":"Grand Theft Auto: The Trilogy – The Definitive Edition","stores":["steam","xbox","ps"],"xboxBigId":"9MXMJFNZMVWD","xboxTitle":"Grand Theft Auto: The Trilogy – The Definitive Edition","steamAppId":"","steamPackageId":"817628","year":2021,"artworkOverride":"https://store-images.s-microsoft.com/image/apps.24629.13891741615152497.1b51db0f-d07a-4f3e-99a9-33969e284e22.246aecc3-1c89-4dad-97a5-10815d8c0c26","tags":["open world","action","GTA","crime","San Andreas","Vice City","GTA III","GTA 3","trilogy"],"altTitles":[],"edition":"Trilogy bundle"},{"id":"gp-grand-theft-auto-iv","slug":"grand-theft-auto-iv","title":"Grand Theft Auto IV","stores":["xbox"],"xboxBigId":"BRQ2SCZCTXF2","xboxTitle":"Grand Theft Auto IV","steamAppId":"","steamPackageId":null,"year":2008,"artworkOverride":"https://store-images.s-microsoft.com/image/apps.32542.69304479265522151.5b8601c1-35b0-4bad-bcff-f51fb0ce43d8.c79f10c0-c283-400b-ba1e-3d9697084c66","tags":["open world","action","GTA","crime","GTA 4"],"altTitles":[],"edition":"Base game"}];
 for(const g of editionListings)VERIFIED_PRODUCT_REGISTRY.push({...g,key:g.id});
 for(const game of VERIFIED_PRODUCT_REGISTRY){
- if(reviewedEpicListings.has(game.slug)&&game.stores&&!game.stores.includes('epic'))game.stores.push('epic');
+ if((reviewedEpicListings.has(game.slug)||indiaProducts.has(game.slug))&&game.stores&&!game.stores.includes('epic'))game.stores.push('epic');
  if(steamCorrections.has(game.slug)){
    game.steamAppId=steamCorrections.get(game.slug);
    if(!game.stores.includes('steam'))game.stores.push('steam');
@@ -2568,6 +2568,42 @@ function regionalEpicQuote(entry,match,country){
     priceType:match.price.amount===0?(match.end?'giveaway':'free_to_play'):match.cut?'discounted':'standard',
     verifiedAt:match.verifiedAt,expiresAt:match.end?new Date(match.end).toISOString():null};
 }
+// Editions without their own catalogue entry stay out of the main offer cache.
+// Require a shop-16 lookup for this exact Epic offer, never a Steam ID or a fuzzy title.
+async function editionBackup(edition) {
+  const key='epic-edition:IN:'+edition.offerId;
+  const cached=getCached(key);
+  if(cached)return usablePrice(cached)?cached:null;
+  return shared(key,async()=>{
+    try {
+      const mapping=await epicPost('lookup/id/shop/16/v1',[edition.offerId]);
+      const id=mapping?.[edition.offerId];
+      if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id))return null;
+      const prices=await epicPost('games/prices/v3?shops=16&country=IN',[id]);
+      const row=Array.isArray(prices)&&prices.find(p=>p.id===id);
+      const deal=epicOffer(row,'IN');
+      if(!deal||row.deals.filter(d=>epicOffer({deals:[d]},'IN')).length!==1)return null;
+      const offer={
+        live:true,verified:true,matchedBy:'epicId',country:'IN',currency:deal.price.currency,
+        productId:edition.offerId,epicSlug:edition.slug,title:edition.title,url:edition.url,
+        price:deal.price.amount,regular:deal.regular?.amount??deal.price.amount,cut:deal.cut||0,
+        priceType:deal.price.amount===0?(deal.expiry?'giveaway':'free_to_play'):'paid',
+        verifiedAt:new Date().toISOString(),expiresAt:deal.expiry||null
+      };
+      setCached(key,offer,Math.min(900000,(Date.parse(deal.expiry)||Infinity)-Date.now()));
+      return offer;
+    }catch{return null;}
+    finally{if(!getCached(key))setCached(key,{verified:false},60000);}
+  });
+}
+app.get('/api/epic/edition',async(req,res)=>{
+  const edition=indiaEpicEdition(String(req.query.slug||''));
+  if(!edition||req.query.country!=='IN')return res.status(404).json({live:false});
+  const direct=await epicStore.detail('IN',edition).catch(()=>null);
+  const offer=direct||(!epicStore.rejected('IN',edition.slug) && await editionBackup(edition));
+  return res.json(offer?{...offer,displayOnly:true}:{live:false,verified:false});
+});
+
 app.get('/api/epic/price', async (req, res) => {
   try {
     const q=String(req.query.q||'').trim();

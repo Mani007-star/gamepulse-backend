@@ -1,6 +1,8 @@
 // Reviewed Epic base listings. These are identifiers only. Prices come from regional offers.
 // GamePulse slug, Epic offer ID, Epic page slug, store title
 const listings = [
+  ["the-crew-motorfest", "7deb3f39776e452a916203238b7f81d7", "the-crew-motorfest", "The Crew™ Motorfest Standard Edition"],
+  ["for-honor", "a99dee8a19a046c581297e8d8a0f96bd", "for-honor", "For Honor Standard"],
   ["007-first-light", "0262ed21ea3747eda9636428445c6edc", "007-first-light-182cea", "007 First Light"],
   ["age-of-wonders-4", "e7e155c716cf4dd294ee98d2c50bb765", "age-of-wonders-4", "Age of Wonders 4"],
   ["aimlabs", "4b8174d52eae483cbe811cb20184a63a", "aimlabs", "Aimlabs"],
@@ -334,9 +336,9 @@ export function requiresEpicPurchaseCheck(slug) {
 // These India searches returned a different edition or a listing that has
 // not opened for sale. An indirect game-level match cannot prove eligibility.
 const indiaChecks = new Map([
-  ['titanfall-2',{label:'Ultimate Edition',page:'titanfall-2-6231e2'}],
-  ['dying-light-2-stay-human',{label:'Reloaded Edition',page:'dying-light-2-stay-human'}],
-  ['dragon-age-origins',{label:'Ultimate Edition',page:'dragon-age-origins-ultimate-edition-ca4fbf'}],
+  ['titanfall-2',{label:'Ultimate Edition',page:'titanfall-2-6231e2',title:'Titanfall® 2: Ultimate Edition',offerId:'5e7a745450084a989e2372e85e2dd08c'}],
+  ['dying-light-2-stay-human',{label:'Reloaded Edition',page:'dying-light-2-stay-human',title:'Dying Light 2 Stay Human - Reloaded Edition',offerId:'307ac9c720d249a8b96c2f1de5970f50'}],
+  ['dragon-age-origins',{label:'Ultimate Edition',page:'dragon-age-origins-ultimate-edition-ca4fbf',title:'Dragon Age™: Origins - Ultimate Edition',offerId:'8b6d0afc5a3a4396a32beb56a23f46c1'}],
   ['palworld',null], ['replaced',null], ['house-flipper-2',null]
 ]);
 
@@ -347,5 +349,14 @@ export function epicReviewReason(slug,country) {
 }
 
 export function indiaEpicEdition(slug) {
-  return indiaChecks.get(slug);
+  const edition=indiaChecks.get(slug);
+  if(edition)return {...edition,slug:slug+'-epic-alternative',url:'https://store.epicgames.com/en-US/p/'+edition.page};
 }
+
+// Search can return multiple regional products under the same title.
+// Only pin the reviewed India listings in that market.
+export const indiaProducts = new Map([
+  ['resident-evil-requiem','03c9e4679725466891f8d72c832dcc01'],
+  ['dragon-age-the-veilguard','9fd0888a580f402dac23f6e52255636f'],
+  ['dead-space-2','4a2bfe8212ae4745b556d52df936ec73']
+]);
