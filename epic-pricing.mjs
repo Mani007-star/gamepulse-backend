@@ -73,6 +73,7 @@ export async function readStore(entries,country,currency,request=fetch) {
 // Each successful response is published immediately. Never advance a timestamp on failure.
 export function createStoreCache(getCurrency, request=fetch) {
   const markets=new Map(), flights=new Map(), nextRun=new Map();
+  const results=new Map();
   let pausedUntil=0;
   function get(country,slug) {
     const row=markets.get(country)?.get(slug);
@@ -87,8 +88,10 @@ export function createStoreCache(getCurrency, request=fetch) {
       const rows=await readStore(entries,country,currency,request);
       if(!markets.has(country))markets.set(country,new Map());
       for(const row of rows)markets.get(country).set(row.epicSlug,row);
+      results.set(country,{time:new Date().toISOString(),requested:entries.length,matched:rows.length});
       return rows.length;
     } catch(error) {
+      results.set(country,{time:new Date().toISOString(),requested:entries.length,error:storeError(error)});
       if(error.status===429)pausedUntil=Date.now()+300000;
     }
   }
@@ -117,5 +120,14 @@ export function createStoreCache(getCurrency, request=fetch) {
       nextRun.set(country,Date.now()+180000);
     });
   }
-  return {get,detail,refresh};
+  return {get,detail,refresh,diagnostics:country=>results.get(country)||null};
+}
+
+export function storeError(error){
+  if(Number.isInteger(error?.status))return 'HTTP_'+error.status;
+  if(['TimeoutError','AbortError'].includes(error?.name))return 'timeout';
+  if(error instanceof SyntaxError)return 'invalid_json';
+  if(error?.message==='Missing store results')return 'missing_catalog';
+  const code=error?.cause?.code;
+  return ['ENOTFOUND','EAI_AGAIN','ECONNRESET','ECONNREFUSED','ETIMEDOUT'].includes(code)?code:'request_failed';
 }

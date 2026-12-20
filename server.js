@@ -1,8 +1,9 @@
+import { steamCorrections, browseURL, steamPrice, steamAlternative } from './steam-pricing.mjs';
 import { createStoreCache, titleKey } from './epic-pricing.mjs';
 import { additions } from './worker/catalogue.mjs';
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
- * Build: r18-epic-r22.1
+ * Build: r18-stores-r22.2
  * ----------------------------------------------------------------
  * Features:
  *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Concept ID & Regional Product IDs)
@@ -67,7 +68,7 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
-const BUILD_VERSION = 'r18-epic-r22.1';
+const BUILD_VERSION = 'r18-stores-r22.2';
 
 // =====================================================================
 // In-Memory TTL Cache (v8 — purged on restart & validated on read/write)
@@ -230,6 +231,10 @@ for(const e of [...expansion, ...additions])VERIFIED_PRODUCT_REGISTRY.push({...e
 const editionListings=[{"id":"gp-grand-theft-auto-the-trilogy-the-definitive-edition","slug":"grand-theft-auto-the-trilogy-the-definitive-edition","title":"Grand Theft Auto: The Trilogy – The Definitive Edition","stores":["steam","xbox","ps"],"xboxBigId":"9MXMJFNZMVWD","xboxTitle":"Grand Theft Auto: The Trilogy – The Definitive Edition","steamAppId":"","steamPackageId":"817628","year":2021,"artworkOverride":"https://store-images.s-microsoft.com/image/apps.24629.13891741615152497.1b51db0f-d07a-4f3e-99a9-33969e284e22.246aecc3-1c89-4dad-97a5-10815d8c0c26","tags":["open world","action","GTA","crime","San Andreas","Vice City","GTA III","GTA 3","trilogy"],"altTitles":[],"edition":"Trilogy bundle"},{"id":"gp-grand-theft-auto-iv","slug":"grand-theft-auto-iv","title":"Grand Theft Auto IV","stores":["xbox"],"xboxBigId":"BRQ2SCZCTXF2","xboxTitle":"Grand Theft Auto IV","steamAppId":"","steamPackageId":null,"year":2008,"artworkOverride":"https://store-images.s-microsoft.com/image/apps.32542.69304479265522151.5b8601c1-35b0-4bad-bcff-f51fb0ce43d8.c79f10c0-c283-400b-ba1e-3d9697084c66","tags":["open world","action","GTA","crime","GTA 4"],"altTitles":[],"edition":"Base game"}];
 for(const g of editionListings)VERIFIED_PRODUCT_REGISTRY.push({...g,key:g.id});
 for(const game of VERIFIED_PRODUCT_REGISTRY){
+ if(steamCorrections.has(game.slug)){
+   game.steamAppId=steamCorrections.get(game.slug);
+   if(!game.stores.includes('steam'))game.stores.push('steam');
+ }
  if(['12210','949230','1363080'].includes(game.steamAppId)){
    game.stores=game.stores.filter(s=>s!=='xbox');
    game.xboxBigId=null;game.xboxTitle=null;
@@ -1610,9 +1615,7 @@ async function steamVisibility(ids,country) {
   await Promise.all(groups.map(async group=>{
     const key='steam-visibility:'+country+':';
     const result=await shared(key+'group:'+group.join(','),async()=>{
-      const input={ids:group.map(id=>({appid:Number(id)})),context:{country_code:country,language:'english'},data_request:{}};
-      const url='https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json='+encodeURIComponent(JSON.stringify(input));
-      const r=await globalThis.fetch(url,{signal:AbortSignal.timeout(2000)});
+      const r=await globalThis.fetch(browseURL(group,country),{signal:AbortSignal.timeout(4500)});
       if(r.status===429)steamState.browsePause=Date.now()+300000;
       if(!r.ok)return [];
       const items=(await r.json())?.response?.store_items;
@@ -1626,7 +1629,7 @@ async function steamVisibility(ids,country) {
         else if(item.success===1&&item.visible===true&&String(item.appid)===id&&item.type===0){
           state=item.is_free===true&&!item.is_free_temporarily?'free':'listed';
         }else continue;
-        const entry={state,time:new Date().toISOString()};
+        const entry={state,item,time:new Date().toISOString()};
         setCached(key+id,entry,state==='free'?1800000:600000);
         out.push([id,entry]);
       }
@@ -1653,11 +1656,11 @@ async function regionalSteamBatch(ids,country){
     const row=prices?.[id],p=row?.success&&row?.data?.price_overview;
     const meta=visibility.get(id);
     if(meta?.state==='unavailable'){records[id]={success:false,unavailable:true};continue;}
-    const paid=p&&p.currency===currency&&Number.isSafeInteger(p.final)&&p.final>=0&&Number.isSafeInteger(p.initial)&&p.initial>0&&p.initial>=p.final;
-    if(paid)records[id]={success:true,data:{price_overview:p}};
-    else if(!p&&meta?.state==='free'){
-      records[id]={success:true,free:true,checked:meta.time,data:{price_overview:{initial:0,final:0,currency,discount_percent:0}}};
-    }
+    const price=steamPrice(id,meta?.item,p||null,currency);
+    const alternative=steamAlternative(id,meta?.item,currency);
+    if(price||alternative)records[id]={success:!!price,alternative,free:!!price?.free,
+      checked:price?.packageId||price?.free?meta?.time:undefined,data:{price_overview:price}};
+    if(alternative)alternative.verifiedAt=meta.time;
   }
   return records;
 }
@@ -1673,14 +1676,14 @@ async function steamPrices(rows,country){
         const ok=!!p;
         const value=ok?{amount:p.final/100,regular:p.initial/100,currency,cut:p.initial?Math.round((1-p.final/p.initial)*100):0,time:rec.checked||new Date(now).toISOString(),type:rec.free?'free_to_play':p.final===0?'giveaway':'paid'}:null;
         if(cache.size>=12000)cache.delete(cache.keys().next().value);
-        cache.set(country+':'+id,{until:now+(ok?600000:120000),value,unavailable:!!rec?.unavailable});
+        cache.set(country+':'+id,{until:Math.min(now+(ok?600000:120000),Date.parse(p?.expiresAt)||Infinity),value,alternative:rec?.alternative,unavailable:!!rec?.unavailable});
       }
     }).catch(()=>{});
   }
   return rows.map(g=>{
     const rec=cache.get(country+':'+g.id);
     const fresh=rec?.until>Date.now();
-    return {...g,price:fresh?rec.value:null,unavailable:!!(fresh&&rec.unavailable)};
+    return {...g,price:fresh?rec.value:null,alternative:fresh?rec.alternative:null,unavailable:!!(fresh&&rec.unavailable)};
   });
 }
 app.get('/api/steam/discover',async(req,res)=>{
@@ -1711,7 +1714,7 @@ app.get('/api/health', (req, res) => {
     steamConfigured:Boolean(STEAM_API_KEY),
     steam: steamStatus(),
     epic:{seedGames:epicSeeds.length,regionalPrices:getCached('epic-offers13:'+DEFAULT_COUNTRY)?.length||0,
-      directTargets:epicEntries.length,directPrices:epicEntries.filter(e=>epicStore.get(DEFAULT_COUNTRY,e.slug)).length},
+      lastRequest:epicStore.diagnostics(DEFAULT_COUNTRY),directTargets:epicEntries.length,directPrices:epicEntries.filter(e=>epicStore.get(DEFAULT_COUNTRY,e.slug)).length},
     itadConfigured: Boolean(ITAD_API_KEY),
     physicalLiveConfigured: Boolean(SERPAPI_KEY),
     verifiedRegistryCount: VERIFIED_PRODUCT_REGISTRY.length,
@@ -1762,7 +1765,7 @@ app.get('/api/steam/batch', async (req, res) => {
           url: `https://store.steampowered.com/app/${id}/`,
           verified: true,
           liveDirect: true,
-          verifiedAt: nowIso,
+          verifiedAt: node.checked||nowIso,expiresAt:po.expiresAt,packageId:po.packageId,
         };
       }
     }
@@ -1784,12 +1787,13 @@ app.get('/api/game/:appId', async (req, res) => {
 
     const cacheKey = `steam_single_v8:${country}:${appId}`;
     const cached = getCached(cacheKey);
-    if (cached) return res.json(cached);
+    if (cached && (!cached.expiresAt||Date.parse(cached.expiresAt)>Date.now()))return res.json(cached);
 
     const result=await shared('details:'+cacheKey,async()=>{
-    const [detailsRes, playersRes] = await Promise.all([
+    const [detailsRes, playersRes, visibility] = await Promise.all([
       fetch(`https://store.steampowered.com/api/appdetails?appids=${appId}&cc=${encodeURIComponent(country)}&l=english`),
       fetch(`https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/?appid=${appId}`).catch(() => null),
+      steamVisibility([appId],country),
     ]);
 
     if (!detailsRes.ok) throw new Error(`Steam details ${detailsRes.status}`);
@@ -1799,10 +1803,11 @@ app.get('/api/game/:appId', async (req, res) => {
     if (!gameData || gameData.type!=='game' || String(gameData.steam_appid)!==appId) return null;
 
     const currency=PS_LOCALE_MAP[country].currency;
-    const raw=gameData.price_overview;
-    const po=raw?.currency===currency && Number.isSafeInteger(raw.final) && raw.final>=0 &&
-      Number.isSafeInteger(raw.initial) && raw.initial>=raw.final ? raw:null;
-    const isFree=gameData.is_free===true && !raw;
+    const meta=visibility.get(appId);
+    const po=steamPrice(appId,meta?.item,gameData.price_overview,currency);
+    const alternative=steamAlternative(appId,meta?.item,currency);
+    if(alternative)alternative.verifiedAt=meta.time;
+    const isFree=!!po?.free;
     const priceAmt=isFree?0:po?po.final/100:null;
     const regularAmt=isFree?0:po?po.initial/100:null;
     const pos=steamSeeds.findIndex(g=>g.id===appId);
@@ -1820,7 +1825,7 @@ app.get('/api/game/:appId', async (req, res) => {
       image: steamImage(gameData.header_image),
       info:steamInfo(gameData),
       historyPage:pos<0?null:1+Math.floor(pos/40),
-      isFree,
+      isFree,alternative,expiresAt:po?.expiresAt,packageId:po?.packageId,
       verified: priceAmt !== null,
       liveDirect: priceAmt !== null,
       priceStatus: priceAmt !== null ? 'live' : 'unavailable',
@@ -1829,7 +1834,7 @@ app.get('/api/game/:appId', async (req, res) => {
       cut: po?.discount_percent || 0,
       currentPlayers,
       url: `https://store.steampowered.com/app/${appId}/`,
-      verifiedAt: nowIso,
+      verifiedAt: po?.packageId||po?.free?meta.time:nowIso,
       fetchedAt: nowIso,
     };
 
@@ -3969,11 +3974,12 @@ app.get('/api/catalog/live-prices', async (req, res) => {
             url: `https://store.steampowered.com/app/${entry.steamAppId}/`,
             verified: true,
             liveDirect: true,
-            verifiedAt: steam.time,
+            verifiedAt: steamJson[entry.steamAppId].checked||steam.time,expiresAt:sPo.expiresAt,packageId:sPo.packageId,
           };
         }
       }
 
+      if(steamJson[entry.steamAppId]?.alternative)stores.steamAlternative=steamJson[entry.steamAppId].alternative;
       if(entry.steamPackageId&&results.trilogy?.data)stores.steam=results.trilogy.data;
       // Reuse R9 detail lookups only within this market and for the same game.
       const titleKey = entry.title.toLowerCase();
