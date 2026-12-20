@@ -3,7 +3,7 @@ import { createStoreCache, titleKey } from './epic-pricing.mjs';
 import { additions } from './worker/catalogue.mjs';
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
- * Build: r18-stores-r22.2
+ * Build: r18-stores-r22.3
  * ----------------------------------------------------------------
  * Features:
  *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Concept ID & Regional Product IDs)
@@ -68,7 +68,7 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
-const BUILD_VERSION = 'r18-stores-r22.2';
+const BUILD_VERSION = 'r18-stores-r22.3';
 
 // =====================================================================
 // In-Memory TTL Cache (v8 — purged on restart & validated on read/write)
@@ -231,6 +231,7 @@ for(const e of [...expansion, ...additions])VERIFIED_PRODUCT_REGISTRY.push({...e
 const editionListings=[{"id":"gp-grand-theft-auto-the-trilogy-the-definitive-edition","slug":"grand-theft-auto-the-trilogy-the-definitive-edition","title":"Grand Theft Auto: The Trilogy – The Definitive Edition","stores":["steam","xbox","ps"],"xboxBigId":"9MXMJFNZMVWD","xboxTitle":"Grand Theft Auto: The Trilogy – The Definitive Edition","steamAppId":"","steamPackageId":"817628","year":2021,"artworkOverride":"https://store-images.s-microsoft.com/image/apps.24629.13891741615152497.1b51db0f-d07a-4f3e-99a9-33969e284e22.246aecc3-1c89-4dad-97a5-10815d8c0c26","tags":["open world","action","GTA","crime","San Andreas","Vice City","GTA III","GTA 3","trilogy"],"altTitles":[],"edition":"Trilogy bundle"},{"id":"gp-grand-theft-auto-iv","slug":"grand-theft-auto-iv","title":"Grand Theft Auto IV","stores":["xbox"],"xboxBigId":"BRQ2SCZCTXF2","xboxTitle":"Grand Theft Auto IV","steamAppId":"","steamPackageId":null,"year":2008,"artworkOverride":"https://store-images.s-microsoft.com/image/apps.32542.69304479265522151.5b8601c1-35b0-4bad-bcff-f51fb0ce43d8.c79f10c0-c283-400b-ba1e-3d9697084c66","tags":["open world","action","GTA","crime","GTA 4"],"altTitles":[],"edition":"Base game"}];
 for(const g of editionListings)VERIFIED_PRODUCT_REGISTRY.push({...g,key:g.id});
 for(const game of VERIFIED_PRODUCT_REGISTRY){
+ if(game.slug==='horizon-zero-dawn-remastered'&&!game.stores.includes('epic'))game.stores.push('epic');
  if(steamCorrections.has(game.slug)){
    game.steamAppId=steamCorrections.get(game.slug);
    if(!game.stores.includes('steam'))game.stores.push('steam');
