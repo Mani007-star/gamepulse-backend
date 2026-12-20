@@ -1,8 +1,15 @@
+import {epicListings,indiaProducts} from './epic-listings.mjs';
+
 // Read the store's regional base-game offers. Aliases let each title succeed independently.
 const fields = 'id title status effectiveDate expiryDate isCodeRedemptionOnly offerType productSlug offerMappings{pageSlug} categories{path} price(country:$country){totalPrice{discountPrice originalPrice currencyCode currencyInfo{decimals}} lineOffers{appliedRules{endDate}}}';
 // Shorter searches work around punctuation and storefront naming differences.
 // They only affect search terms. The returned offer still needs an exact match.
 const searchTerms = new Map([
+  ['The Crew Motorfest','Motorfest'],
+  ['FOR HONOR','For Honor Standard'],
+  ['Dying Light 2 Stay Human - Reloaded Edition','Dying Light 2'],
+  ['Dragon Age™: Origins - Ultimate Edition','Dragon Age Origins'],
+  ['Titanfall® 2: Ultimate Edition','Titanfall 2'],
   ['Sid Meier’s Civilization VII','Civilization VII'],
   ['Assassin’s Creed Valhalla','Valhalla'],
   ['Pixel Gun 3D: PC Edition','Pixel Gun 3D']
@@ -30,11 +37,17 @@ export function storeQuote(entry, elements, country, currency, now=Date.now()) {
     if (g?.status !== 'ACTIVE' || g.isCodeRedemptionOnly !== false ||
         !(Date.parse(g.effectiveDate) <= now) ||
         (g.expiryDate != null && !(Date.parse(g.expiryDate) > now))) return false;
+    const pinned=entry.offerId || (country==='IN' && indiaProducts.get(entry.slug));
+    if (pinned && g.id!==pinned) return false;
     const redsec=g?.id==='c7507db7d1fb436ca02c4d9e0e6ab4ea' && entry.title==='Battlefield REDSEC';
     const exactEdition=g?.offerType==='EDITION' && (redsec || / edition$/i.test(entry.title)) &&
       titleKey(g.title)===titleKey(entry.title);
     if (!g?.id || !(g.offerType==='BASE_GAME'||exactEdition) || !g.categories?.some(c=>c.path==='games') ||
         g.categories.some(c=>/addons|dlc|demo|bundle|trial/i.test(c.path))) return false;
+    if(entry.slug==='for-honor'||entry.slug==='the-crew-motorfest'){
+      const listing=epicListings.get(entry.slug);
+      return g.id===listing.offerId && titleKey(g.title)===titleKey(listing.title);
+    }
     // Epic renamed this base offer. Never strip edition suffixes across unrelated games.
     if (entry.steamAppId==='292030' && g.id==='9064fdd49de04718abe631788ad5a759' &&
         g.productSlug==='the-witcher-3-wild-hunt') return true;
@@ -46,6 +59,7 @@ export function storeQuote(entry, elements, country, currency, now=Date.now()) {
   if (matches.length!==1) return;
   const g=matches[0], total=g.price?.totalPrice;
   const slug=(g.offerMappings?.[0]?.pageSlug||g.productSlug)?.replace(/\/home$/,'').replace('/','--');
+  if (entry.offerId && slug!==entry.page) return;
   if ((slug && !/^[\w-]+$/.test(slug)) || total?.currencyCode!==currency) return;
   const {discountPrice:amount,originalPrice:list}=total;
   const digits=total.currencyInfo?.decimals;
@@ -69,18 +83,25 @@ export function storeQuote(entry, elements, country, currency, now=Date.now()) {
   };
 }
 
-export async function readStore(entries,country,currency,request=fetch) {
+export async function readStore(entries,country,currency,request=fetch,onRejected=()=>{}) {
   const response=await request(storeURL(entries,country),{signal:AbortSignal.timeout(4500)});
   if(!response.ok) throw Object.assign(new Error('Epic store request failed'),{status:response.status});
   const catalog=(await response.json()).data?.Catalog;
   if(!catalog)throw Error('Missing store results');
-  return entries.map((entry,i)=>storeQuote(entry,catalog['g'+i]?.elements,country,currency)).filter(Boolean);
+  return entries.map((entry,i)=>{
+    const elements=catalog['g'+i]?.elements;
+    const quote=storeQuote(entry,elements,country,currency);
+    // A rejected exact product must not be resurrected by a backup list price.
+    if(!quote && entry.offerId && Array.isArray(elements) && elements.some(o=>o?.id===entry.offerId))
+      onRejected(entry);
+    return quote;
+  }).filter(Boolean);
 }
 
 // Each successful response is published immediately. Never advance a timestamp on failure.
 export function createStoreCache(getCurrency, request=fetch) {
   const markets=new Map(), flights=new Map(), nextRun=new Map();
-  const results=new Map();
+  const results=new Map(), rejected=new Map();
   let pausedUntil=0;
   function get(country,slug) {
     const row=markets.get(country)?.get(slug);
@@ -92,9 +113,15 @@ export function createStoreCache(getCurrency, request=fetch) {
     const currency=getCurrency(country);
     if(!currency)return;
     try {
-      const rows=await readStore(entries,country,currency,request);
+      const rows=await readStore(entries,country,currency,request,entry=>{
+        markets.get(country)?.delete(entry.slug);
+        rejected.set(country+':'+entry.slug,Date.now()+900000);
+      });
       if(!markets.has(country))markets.set(country,new Map());
-      for(const row of rows)markets.get(country).set(row.epicSlug,row);
+      for(const row of rows){
+        rejected.delete(country+':'+row.epicSlug);
+        markets.get(country).set(row.epicSlug,row);
+      }
       results.set(country,{time:new Date().toISOString(),requested:entries.length,matched:rows.length});
       return rows.length;
     } catch(error) {
@@ -127,7 +154,7 @@ export function createStoreCache(getCurrency, request=fetch) {
       nextRun.set(country,Date.now()+180000);
     });
   }
-  return {get,detail,refresh,diagnostics:country=>results.get(country)||null};
+  return {get,detail,refresh,rejected:(country,slug)=>Date.now()<rejected.get(country+':'+slug),diagnostics:country=>results.get(country)||null};
 }
 
 export function storeError(error){

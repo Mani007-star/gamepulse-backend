@@ -139,3 +139,27 @@ test('a backend list price cannot stand in for confirmation of a retail offer', 
   assert.equal(after.epic.url, original.url);
   assert.equal(after.epicAlternative, undefined);
 });
+
+test('new India edition prices are display-only, bound to the correct game and country',async t=>{
+  const {indiaEpicEdition}=await import('../epic-listings.mjs');
+  let wrong=false;
+  const {json,html}=setup(t,{},target=>{
+    if(target.pathname!=='/api/epic/edition')return;
+    const alt=indiaEpicEdition(target.searchParams.get('slug'));
+    return Response.json(quote({live:true,productId:wrong?'wrong':alt.offerId,
+      epicSlug:alt.slug,title:alt.title,url:alt.url}));
+  });
+  for(const slug of ['titanfall-2','dying-light-2-stay-human','dragon-age-origins']){
+    wrong=false;
+    const alt=indiaEpicEdition(slug);
+    const path='/edge-api/detail?slug='+slug+'&country=';
+    const {offers}=await json(path+'IN');
+    assert.equal(offers.epic,undefined);
+    assert.equal(offers.epicAlternative.price,12.34);
+    assert.equal(offers.epicAlternative.url,alt.url);
+    assert.ok(article(await html('/games/'+slug+'?country=IN')).includes(alt.label+' ₹12.34'));
+    assert.equal((await json(path+'US')).offers.epicAlternative,undefined);
+    wrong=true;
+    assert.equal((await json(path+'IN')).offers.epicAlternative,undefined);
+  }
+});

@@ -1,4 +1,5 @@
-import {epicListings,epicReviewReason,indiaEpicEdition} from '../epic-listings.mjs';
+import {recordChanges,describeChanges} from './coverage-changes.mjs';
+import {epicListings,epicReviewReason,indiaEpicEdition,indiaProducts} from '../epic-listings.mjs';
 import {steamCorrections,requiresPackage} from '../steam-pricing.mjs';
 import {readStore,storeError} from '../epic-pricing.mjs';
 import {recoverMarket,steamRecovery,validAlternative} from './store-recovery.mjs';
@@ -10,7 +11,7 @@ const DEFAULT_BACKEND_URL = 'https://gamepulse-backend-ycvb.onrender.com';
 const DEFAULT_FALLBACK_COUNTRY = 'IN';
 const MIN_INDEXABLE_PSEO_GAMES = 3;
 const GOOGLE_SITE_VERIFICATION_TOKEN = 'cnETD4-Ok6V33SLq3oYhHySgx-ccodfOnNGt4BHyroo';
-const BUILD_VERSION = 'r22.6';
+const BUILD_VERSION = 'r22.7';
 
 function getTodayIsoDate() {
   return new Date().toISOString().slice(0, 10);
@@ -1052,7 +1053,7 @@ for(const g of CATALOG){
     g.epicStoreNote='On Epic, Complete Edition requires a redemption code.';
     g.relatedSlug='horizon-zero-dawn-remastered';
   }
-  if(epicListings.has(g.slug)&&!g.stores.includes('epic'))g.stores.push('epic');
+  if((epicListings.has(g.slug)||indiaProducts.has(g.slug))&&!g.stores.includes('epic'))g.stores.push('epic');
   const edition=indiaEpicEdition(g.slug);
   if(edition)g.epicOtherIN=edition;
   if(g.steamAppId==='2561580'){
@@ -1290,8 +1291,15 @@ const epicEditions=new Map([
     productId:epicListings.get('horizon-zero-dawn-remastered').offerId, label:'Remastered Edition'
   }]
 ]);
+function relatedEdition(g,region){
+  const alt=region.code==='IN' && g.epicOtherIN;
+  if(!alt)return epicEditions.get(g.slug);
+  return {game:{...alt,stores:['epic']},productId:alt.offerId,label:alt.label};
+}
 function chooseRelatedEpic(link,region,previous,source){
   if(!link||!source?.productId||source.epicSlug!==link.game.slug)return previous;
+  if(link.game.offerId && (region.code!=='IN'||source.country!=='IN'||source.url!==link.game.url||
+      source.productId!==link.productId||source.title!==link.game.title))return previous;
   // Direct Epic offers have a fixed product ID. IsThereAnyDeal uses UUIDs,
   // with a Steam ID or exact title that choose() checks against the other game.
   const backup=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(source.productId);
@@ -1299,7 +1307,7 @@ function chooseRelatedEpic(link,region,previous,source){
   return choose(link.game,region,'epic',previous,source);
 }
 function withEpicEdition(g,region,row,map,live){
-  const link=epicEditions.get(g.slug);
+  const link=relatedEdition(g,region);
   if(!link||row?.epic)return row;
   const saved=chooseRelatedEpic(link,region,null,map[link.game.id]?.epic);
   const offer=chooseRelatedEpic(link,region,saved,live);
@@ -1308,19 +1316,19 @@ function withEpicEdition(g,region,row,map,live){
   return {...row,epicAlternative:{
     title:link.label,price:offer.price,currency:offer.currency,country:region.code,
     verifiedAt:offer.verifiedAt,expiresAt:offer.expiresAt,
-    url:epicListings.get(link.game.slug).url
+    url:link.game.url||epicListings.get(link.game.slug).url
   }};
 }
 async function detail(g,r,b,ctx,env,map,steamTask=null){
   const key=new Request('https://gamepulse-edge-cache.workers.dev/'+BUILD_VERSION+'/detail/'+r.code+'/'+g.slug);
   let fresh=await cachedJSON(key);
   if(fresh && (!fresh.offers || Object.keys(combine(g,r,fresh.offers)).length<Object.keys(fresh.offers).length))fresh=null;
-  if(fresh?.relatedEpic && !chooseRelatedEpic(epicEditions.get(g.slug),r,null,fresh.relatedEpic))fresh=null;
+  if(fresh?.relatedEpic && !chooseRelatedEpic(relatedEdition(g,r),r,null,fresh.relatedEpic))fresh=null;
   if(!fresh){
     const data=await fetchSingleGameDeepLivePrices(g,r,b,ctx,env,null,steamTask);
     fresh={offers:combine(g,r,data)};
     if(!fresh.offers.epic && data.relatedEpic){
-      fresh.relatedEpic=chooseRelatedEpic(epicEditions.get(g.slug),r,null,data.relatedEpic);
+      fresh.relatedEpic=chooseRelatedEpic(relatedEdition(g,r),r,null,data.relatedEpic);
     }
     await cacheJSON(key,fresh,Object.keys(fresh.offers).length?300:45);
   }
@@ -1637,7 +1645,8 @@ async function syncMarket(env,ctx,r,backendOnly){
   const status={time:new Date().toISOString(),country:r.code,build:BUILD_VERSION,
     recovery,checked:batch.map(g=>g.slug),pending,covered:Object.values(offers).filter(hasOffer).length};
   const nextSteamPage=await steamTask;
-  await kv.put(key,JSON.stringify({offers,history,status,steamPage:nextSteamPage,attempts,cursor:nextCursor}));
+  const changes=recordChanges(previous,offers,CATALOG,shops,status);
+  await kv.put(key,JSON.stringify({offers,history,changes,status,steamPage:nextSteamPage,attempts,cursor:nextCursor}));
   await saveRegion(r,offers);
   console.log(JSON.stringify(status));
   return status;
@@ -1929,10 +1938,10 @@ async function fetchSingleGameDeepLivePrices(game, region, backendUrl, ctx, env 
     );
   }
 
-  const edition=!only && epicEditions.get(game.slug);
-  if ((!only || only.has('epic')) && hasBackend && game.stores.includes('epic')) {
+  const edition=!only && relatedEdition(game,region);
+  if ((!only || only.has('epic')) && hasBackend && (game.stores.includes('epic')||edition)) {
     const lookupEpic=(target,key)=>
-      boundedFetch(`${cleanBackend}/api/epic/price?q=${encodeURIComponent(target.title)}&country=${region.code}`)
+      boundedFetch(target.offerId?`${cleanBackend}/api/epic/edition?slug=${encodeURIComponent(game.slug)}&country=${region.code}`:`${cleanBackend}/api/epic/price?q=${encodeURIComponent(target.title)}&country=${region.code}`)
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (d && d.live && d.verified && typeof d.price === 'number') {
@@ -1952,7 +1961,7 @@ async function fetchSingleGameDeepLivePrices(game, region, backendUrl, ctx, env 
           }
         })
         .catch(() => {});
-    tasks.push(lookupEpic(game,'epic'));
+    if(game.stores.includes('epic'))tasks.push(lookupEpic(game,'epic'));
     if(edition)tasks.push(lookupEpic(edition.game,'relatedEpic'));
   }
 
@@ -1979,9 +1988,11 @@ async function fetchSingleGameDeepLivePrices(game, region, backendUrl, ctx, env 
       fallback.push(steamRecovery([game],region).then(rows=>Object.assign(deep,rows[game.steamAppId]))
         .catch(error=>console.warn('Steam detail',storeError(error))));
     }
-    if(game.stores.includes('epic')&&!checked.epic){
-      const targets=edition?[game,edition.game]:[game];
-      fallback.push(readStore(targets,region.code,region.currency).then(rows=>{
+    if((game.stores.includes('epic')||edition)&&!checked.epic){
+      const targets=edition?[...(game.stores.includes('epic')?[game]:[]),edition.game]:[game];
+      fallback.push(readStore(targets,region.code,region.currency,fetch,rejected=>{
+        if(rejected===edition?.game)delete deep.relatedEpic;
+      }).then(rows=>{
         for(const offer of rows){
           if(offer.epicSlug===game.slug)deep.epic=offer;
           else if(edition)deep.relatedEpic=chooseRelatedEpic(edition,region,deep.relatedEpic,offer);
@@ -3026,7 +3037,7 @@ body>main{padding-top:14px!important}
       var VERIFIED_SLUG_IDS = boot.verifiedSlugProductIds || {};
       var BLOCKED_ADDON_IDS = new Set(boot.blockedXboxAddonIds || []);
       var BLOCKED_RETAILERS = boot.blockedPhysicalRetailers || [];
-      var BUILD_VER = boot.buildVersion || 'r22.6';
+      var BUILD_VER = boot.buildVersion || 'r22.7';
       var BACKEND_URL = stripTrailingSlashes(window.__GP_BACKEND_URL__ || '');
       var HAS_LIVE_BACKEND = Boolean(BACKEND_URL && BACKEND_URL.indexOf('localhost') === -1 && BACKEND_URL.indexOf('127.0.0.1') === -1);
 
@@ -4990,12 +5001,17 @@ export default {
         return await steamRoute(url,cleanPath,baseUrl,backendUrl,region,env);
       }
       if(cleanPath==='/coverage'||cleanPath==='/coverage.csv')return await report(request,env,region,cleanPath.endsWith('.csv'));
-      if(cleanPath==='/edge-api/status'&&request.method==='GET'){
+      if((cleanPath==='/edge-api/status'||cleanPath==='/edge-api/changes')&&request.method==='GET'){
         const code=region.code;
         let saved;
         try{saved=await env.GAMEPULSE_PRICES?.get(snapshotKey(code),'json');}catch{}
+        if(cleanPath==='/edge-api/changes'){
+          return Response.json({country:code,refreshes:(saved?.changes||[]).map(c=>describeChanges(c,GAMES_BY_SLUG)).reverse()},
+            {headers:{'Cache-Control':'private, no-store','X-Robots-Tag':'noindex'}});
+        }
         const offers=sanitizeMap(saved?.offers,region);
         return Response.json({country:code,build:BUILD_VERSION,snapshotBuild:saved?.status?.build||null,
+          changes:describeChanges(saved?.changes?.at(-1),GAMES_BY_SLUG),
           recovery:saved?.status?.recovery||null,savedAt:saved?.status?.time||null,covered:Object.values(offers).filter(hasOffer).length,
           uncovered:saved?.offers?CATALOG.filter(g=>!hasOffer(offers[g.id])).map(g=>({
             title:g.title,steam:offers[g.id]?.steamRestriction?'region_restricted':g.steamAppId?'unverified':undefined
