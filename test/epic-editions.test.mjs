@@ -1,0 +1,109 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../worker/worker.mjs';
+
+const complete = 'horizon-zero-dawn-complete-edition';
+const remaster = 'horizon-zero-dawn-remastered';
+const url = 'https://store.epicgames.com/en-US/p/' + remaster;
+const remasterId = 'ea784aaca7084a2792d961faa0f5d5df';
+const backupId = '11111111-2222-3333-4444-555555555555';
+const detail = '/edge-api/detail?country=IN&slug=' + complete;
+const page = '/games/' + complete + '?country=IN';
+const time = (hours = 0) => new Date(Date.now() + hours * 3600000).toISOString();
+const quote = (extra = {}) => ({
+  epicSlug: remaster, productId: remasterId, title: 'Horizon Zero Dawn Remastered',
+  country: 'IN', currency: 'INR', verified: true, verifiedAt: time(), price: 12.34, url, ...extra
+});
+
+function setup(t, offers = {}, request = () => null) {
+  const saved = {'gp9:catalog:IN': {offers}};
+  const env = {GAMEPULSE_PRICES: {
+    get: async key => structuredClone(saved[key]),
+    put: async (key, data) => { saved[key] = JSON.parse(data); }
+  }};
+  const ctx = {waitUntil: p => p.catch(() => {})};
+  globalThis.caches = {default: {match: async () => undefined, put: async () => {}}};
+  t.mock.method(globalThis, 'fetch', async target =>
+    request(new URL(target)) || new Response(null, {status: 503}));
+  const get = path => worker.fetch(new Request('https://example.org' + path), env, ctx);
+  return {
+    json: async path => (await get(path)).json(), html: async path => (await get(path)).text(),
+    sync: async () => { await worker.scheduled({}, env, ctx); return saved['gp9:catalog:IN']; }
+  };
+}
+
+test('the related search result is never mistaken for the missing original', async t => {
+  const {json, html} = setup(t, {}, target => {
+    if (target.hostname !== 'store.epicgames.com') return;
+    if (!target.searchParams.get('query').includes('Horizon Zero Dawn Remastered')) return;
+    const item = {
+      id: remasterId, title: 'Horizon Zero Dawn™ Remastered', productSlug: remaster,
+      offerType: 'BASE_GAME', categories: [{path: 'games'}],
+      price: {totalPrice: {originalPrice: 1234, discountPrice: 1234, currencyCode: 'INR', currencyInfo: {decimals: 2}}}
+    };
+    return Response.json({data: {Catalog: {g0: {elements: []}, g1: {elements: [item]}}}});
+  });
+  const {offers} = await json(detail);
+  assert.equal(offers.epic, undefined);
+  assert.equal(offers.epicAlternative.price, 12.34);
+  assert.equal(offers.epicAlternative.url, url);
+  const markup = await html(page);
+  assert.match(markup, /Other edition/);
+  assert.match(markup, /Remastered Edition ₹12\.34/);
+  assert.ok(markup.includes('href="' + url + '"'));
+  const schema = JSON.parse(markup.match(/<script[^>]*type="application\/ld\+json">(.*?)<\/script>/s)[1]);
+  assert.equal(schema['@graph'][1].offers, undefined);
+});
+
+test('a regional backup can supply the alternative and the original always takes priority', async t => {
+  const offers = {'aaa-2561580': {epic: quote({
+    productId: backupId, matchedSteamId: '2561580', title: undefined, url: 'https://itad.link/example'
+  })}};
+  const {json, html} = setup(t, offers);
+  const catalog = (await json('/edge-api/catalog?country=IN')).offers;
+  assert.equal(catalog['aaa-1151640'].epicAlternative.url, url);
+  assert.equal(catalog['aaa-2561580'].epic.price, 12.34);
+  assert.equal((await json(detail)).offers.epicAlternative.price, 12.34);
+  const boot = JSON.parse((await html('/')).match(/id="gp-ssr-data"[^>]*>(.*?)<\/script>/s)[1]);
+  assert.ok(boot.catalog.find(g => g.slug === remaster).stores.includes('epic'));
+  assert.equal(boot.ssrLiveMap['aaa-1151640'].epicAlternative.price, 12.34);
+  offers['aaa-1151640'] = {epic: quote({epicSlug: complete, productId: 'original',
+    title: 'Horizon Zero Dawn Complete Edition', url: url.replace(remaster, complete), price: 1000})};
+  const exact = (await json(detail)).offers;
+  assert.equal(exact.epic.price, 1000);
+  assert.equal(exact.epicAlternative, undefined);
+  assert.doesNotMatch(await html(page), /Remastered Edition ₹12\.34/);
+});
+
+test('a verified backup by title works without a snapshot or direct Epic response', async t => {
+  const {json} = setup(t, {}, target => {
+    if (target.pathname === '/api/epic/price' && target.searchParams.get('q') === 'Horizon Zero Dawn Remastered')
+      return Response.json(quote({live: true, productId: backupId}));
+  });
+  const {offers} = await json(detail);
+  assert.equal(offers.epic, undefined);
+  assert.equal(offers.epicAlternative.url, url);
+});
+
+test('rejects stale, expired, wrong-region and wrong-edition quotes', async t => {
+  const offers = {'aaa-2561580': {}};
+  const {json} = setup(t, offers);
+  for (const invalid of [{country: 'US'}, {currency: 'USD'}, {verifiedAt: time(-7)}, {verifiedAt: time(1)},
+    {expiresAt: time(-1)}, {verified: false}, {productId: 'other'}, {epicSlug: complete},
+    {title: 'Horizon Zero Dawn Remastered Upgrade'}, {matchedSteamId: '1151640'}]) {
+    offers['aaa-2561580'].epic = quote(invalid);
+    const result = (await json(detail)).offers;
+    assert.equal(result.epicAlternative, undefined, JSON.stringify(invalid));
+    assert.equal(result.epic, undefined);
+  }
+});
+
+test('scheduled snapshots, coverage and price history count only the actual edition', async t => {
+  const {json, sync} = setup(t, {'aaa-2561580': {epic: quote()}});
+  assert.equal((await json(detail)).offers.epicAlternative.price, 12.34);
+  const snapshot = await sync();
+  assert.equal(snapshot.history['aaa-2561580:epic'][0][1], 12.34);
+  assert.equal(snapshot.history['aaa-1151640:epic'], undefined);
+  assert.equal(snapshot.offers['aaa-1151640']?.epicAlternative, undefined);
+  assert.equal((await json('/edge-api/status?country=IN')).stores.epic, 1);
+});
