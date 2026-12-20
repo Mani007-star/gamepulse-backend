@@ -1,11 +1,11 @@
 import { addEpicMatches, exactGame, lookupTitles, regionalMatches } from './epic-backup.mjs';
-import { epicListings as reviewedEpicListings, requiresEpicPurchaseCheck } from './epic-listings.mjs';
-import { steamCorrections, browseURL, steamPrice, steamAlternative } from './steam-pricing.mjs';
+import { epicListings as reviewedEpicListings, requiresEpicPurchaseCheck, epicReviewReason } from './epic-listings.mjs';
+import { steamCorrections, browseURL, steamPrice, steamAlternative, steamRestriction } from './steam-pricing.mjs';
 import { createStoreCache, titleKey } from './epic-pricing.mjs';
 import { additions } from './worker/catalogue.mjs';
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
- * Build: r18-stores-r22.5
+ * Build: r18-stores-r22.6
  * ----------------------------------------------------------------
  * Features:
  *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Concept ID & Regional Product IDs)
@@ -70,7 +70,7 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
-const BUILD_VERSION = 'r18-stores-r22.5';
+const BUILD_VERSION = 'r18-stores-r22.6';
 
 // =====================================================================
 // In-Memory TTL Cache (v8 — purged on restart & validated on read/write)
@@ -233,7 +233,7 @@ for(const e of [...expansion, ...additions])VERIFIED_PRODUCT_REGISTRY.push({...e
 const editionListings=[{"id":"gp-grand-theft-auto-the-trilogy-the-definitive-edition","slug":"grand-theft-auto-the-trilogy-the-definitive-edition","title":"Grand Theft Auto: The Trilogy – The Definitive Edition","stores":["steam","xbox","ps"],"xboxBigId":"9MXMJFNZMVWD","xboxTitle":"Grand Theft Auto: The Trilogy – The Definitive Edition","steamAppId":"","steamPackageId":"817628","year":2021,"artworkOverride":"https://store-images.s-microsoft.com/image/apps.24629.13891741615152497.1b51db0f-d07a-4f3e-99a9-33969e284e22.246aecc3-1c89-4dad-97a5-10815d8c0c26","tags":["open world","action","GTA","crime","San Andreas","Vice City","GTA III","GTA 3","trilogy"],"altTitles":[],"edition":"Trilogy bundle"},{"id":"gp-grand-theft-auto-iv","slug":"grand-theft-auto-iv","title":"Grand Theft Auto IV","stores":["xbox"],"xboxBigId":"BRQ2SCZCTXF2","xboxTitle":"Grand Theft Auto IV","steamAppId":"","steamPackageId":null,"year":2008,"artworkOverride":"https://store-images.s-microsoft.com/image/apps.32542.69304479265522151.5b8601c1-35b0-4bad-bcff-f51fb0ce43d8.c79f10c0-c283-400b-ba1e-3d9697084c66","tags":["open world","action","GTA","crime","GTA 4"],"altTitles":[],"edition":"Base game"}];
 for(const g of editionListings)VERIFIED_PRODUCT_REGISTRY.push({...g,key:g.id});
 for(const game of VERIFIED_PRODUCT_REGISTRY){
- if(game.slug==='horizon-zero-dawn-remastered'&&!game.stores.includes('epic'))game.stores.push('epic');
+ if(reviewedEpicListings.has(game.slug)&&game.stores&&!game.stores.includes('epic'))game.stores.push('epic');
  if(steamCorrections.has(game.slug)){
    game.steamAppId=steamCorrections.get(game.slug);
    if(!game.stores.includes('steam'))game.stores.push('steam');
@@ -1658,7 +1658,7 @@ async function regionalSteamBatch(ids,country){
   for(const id of ids){
     const row=prices?.[id],p=row?.success&&row?.data?.price_overview;
     const meta=visibility.get(id);
-    if(meta?.state==='unavailable'){records[id]={success:false,unavailable:true};continue;}
+    if(meta?.state==='unavailable'){records[id]={success:false,unavailable:true,restriction:steamRestriction(meta.item,id,country,meta.time)};continue;}
     const price=steamPrice(id,meta?.item,p||null,currency);
     const alternative=steamAlternative(id,meta?.item,currency);
     if(price||alternative)records[id]={success:!!price,alternative,free:!!price?.free,
@@ -2442,7 +2442,11 @@ async function epicMatches(){
   }
  }
  // A game can be listed under different Steam and Epic records.
- await addEpicMatches(matches,epicEntries,ids=>epicPost('lookup/id/shop/16/v1',ids),lookupEpicTitle);
+ await addEpicMatches(matches,epicEntries,async ids=>{
+   const result=await epicPost('lookup/id/shop/16/v1',ids).catch(()=>null);
+   if(!result)incomplete=true;
+   return result;
+ },lookupEpicTitle);
  const records=[...matches].filter(([,g])=>{
    const entry=VERIFIED_BY_STEAM_ID.get(String(g.steamId));
    return !requiresEpicPurchaseCheck(entry?.slug) && !requiresEpicPurchaseCheck(g.slug);
@@ -2548,12 +2552,12 @@ function epicMatchCounts(country){
   const matches=regionalMatches(getCached('epic-offers13:'+country),PS_LOCALE_MAP[country]?.currency);
   for(const entry of VERIFIED_PRODUCT_REGISTRY){
     const match=matches.get(String(entry.steamAppId));
-    if(match)counts[match.matchedBy||'steamId']++;
+    if(match&&!epicReviewReason(entry.slug,country))counts[match.matchedBy||'steamId']++;
   }
   return counts;
 }
 function regionalEpicQuote(entry,match,country){
-  if(!match || !entry || requiresEpicPurchaseCheck(entry.slug) || String(match.steamId)!==String(entry.steamAppId) ||
+  if(!match || !entry || epicReviewReason(entry.slug,country) || String(match.steamId)!==String(entry.steamAppId) ||
      match.price.currency!==PS_LOCALE_MAP[country].currency ||
      !validatePriceBounds(match.price.amount,match.price.currency,{...entry,minPriceInr:null,minPriceUsd:null}).ok)return;
   const listing=reviewedEpicListings.get(entry.slug);
@@ -2573,8 +2577,9 @@ app.get('/api/epic/price', async (req, res) => {
     if(regEntry){
       const direct=await epicStore.detail(country,regEntry);
       if(direct)return res.json(direct);
-      if(requiresEpicPurchaseCheck(regEntry.slug)){
-        return res.json({live:false,verified:false,priceStatus:'unverified',country,rejectedReason:'code_redemption_only'});
+      const rejectedReason=epicReviewReason(regEntry.slug,country);
+      if(rejectedReason){
+        return res.json({live:false,verified:false,priceStatus:'unverified',country,rejectedReason});
       }
     }
     const cacheKey = `epic_price_v8:${country}:${q.toLowerCase()}`;
@@ -4010,6 +4015,8 @@ app.get('/api/catalog/live-prices', async (req, res) => {
         }
       }
 
+      const restriction=steamJson[entry.steamAppId]?.restriction;
+      if(restriction)stores.steamRestriction=restriction;
       if(steamJson[entry.steamAppId]?.alternative)stores.steamAlternative=steamJson[entry.steamAppId].alternative;
       if(entry.steamPackageId&&results.trilogy?.data)stores.steam=results.trilogy.data;
       // Reuse R9 detail lookups only within this market and for the same game.
@@ -4062,13 +4069,15 @@ app.get('/api/catalog/live-prices', async (req, res) => {
       const cachedEpic=getCached(`epic_price_v8:${country}:${entry.title.toLowerCase()}`);
       const match=bySteamId.get(String(entry.steamAppId));
       if(direct)stores.epic=direct;
-      else if(usablePrice(cachedEpic)&&cachedEpic.epicSlug===entry.slug)stores.epic=cachedEpic;
+      else if(!epicReviewReason(entry.slug,country)&&usablePrice(cachedEpic)&&cachedEpic.epicSlug===entry.slug)stores.epic=cachedEpic;
       else {
         const offer=regionalEpicQuote(entry,match,country);
         if(offer)stores.epic=offer;
       }
       const prev=previous.get(entry.slug)||{};
       for(const key of ['xbox','steam','ps','epic']){
+        if(key==='steam'&&restriction)continue;
+        if(key==='epic'&&epicReviewReason(entry.slug,country)&&!prev.epic?.epicPurchaseVerified)continue;
         const older=prev[key],latest=stores[key];
         if(usablePrice(older)&&(!usablePrice(latest)||Date.parse(latest.verifiedAt)<Date.parse(older.verifiedAt))){
           stores[key]=older;
