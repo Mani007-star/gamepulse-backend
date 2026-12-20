@@ -63,3 +63,10 @@ export function steamAlternative(id,item,currency){
     title:horizon?'Remastered bundle':'Ultimate Edition',
     url:'https://store.steampowered.com/'+(horizon?'bundle/45755/':'app/47810/')};
 }
+
+// Steam's visibility API spells the country restriction flag "unvailable".
+export function steamRestriction(item, id, country, verifiedAt) {
+  if (item?.item_type === 0 && item.success === 15 && item.visible === false &&
+      item.unvailable_for_country_restriction === true && String(item.id) === id &&
+      String(item.appid) === id) return {productId:id,country,verifiedAt};
+}

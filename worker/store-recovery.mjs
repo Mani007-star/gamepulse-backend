@@ -1,5 +1,5 @@
 import {readStore, batchSize, storeError} from '../epic-pricing.mjs';
-import {browseURL, steamPrice, steamAlternative} from '../steam-pricing.mjs';
+import {browseURL, steamPrice, steamAlternative, steamRestriction} from '../steam-pricing.mjs';
 
 export async function steamRecovery(games,region,request=fetch){
   const ids=games.map(g=>g.steamAppId);
@@ -12,6 +12,8 @@ export async function steamRecovery(games,region,request=fetch){
   for(const item of items){
     const id=String(item?.id);
     if(!ids.includes(id))continue;
+    const restriction=steamRestriction(item,id,region.code,new Date().toISOString());
+    if(restriction){result[id]={steamRestriction:restriction};continue;}
     const price=steamPrice(id,item,null,region.currency);
     const alternative=steamAlternative(id,item,region.currency);
     if(alternative)result[id]={steamAlternative:alternative};
