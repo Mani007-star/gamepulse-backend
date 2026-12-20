@@ -1,0 +1,121 @@
+// Read the store's regional base-game offers. Aliases let each title succeed independently.
+const fields = 'id title offerType productSlug offerMappings{pageSlug} categories{path} price(country:$country){totalPrice{discountPrice originalPrice currencyCode currencyInfo{decimals}} lineOffers{appliedRules{endDate}}}';
+// Shorter searches work around punctuation and storefront naming differences.
+// They only affect search terms. The returned offer still needs an exact match.
+const searchTerms = new Map([
+  ['Sid Meier’s Civilization VII','Civilization VII'],
+  ['Assassin’s Creed Valhalla','Valhalla'],
+  ['Pixel Gun 3D: PC Edition','Pixel Gun 3D']
+]);
+export const batchSize = 6;
+export function storeURL(entries, country) {
+  const searches = entries.map(({title},i) =>
+    'g'+i+':searchStore(country:$country,keywords:'+JSON.stringify(searchTerms.get(title)||title)+',locale:"en-US",count:12){elements{'+fields+'}}');
+  const url = new URL('https://store.epicgames.com/graphql');
+  url.searchParams.set('query','query Games($country:String!){Catalog{'+searches.join(' ')+'}}');
+  url.searchParams.set('variables',JSON.stringify({country}));
+  return url;
+}
+
+export function titleKey(title) {
+  return String(title||'').replace(/[™®©]/g,'').normalize('NFKC').toLowerCase()
+    .replace(/['’]/g,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/ standard edition$/,'');
+}
+
+export function storeQuote(entry, elements, country, currency, now=Date.now()) {
+  if (!Array.isArray(elements)) return;
+  const matches = elements.filter(g => {
+    const redsec=g?.id==='c7507db7d1fb436ca02c4d9e0e6ab4ea' && entry.title==='Battlefield REDSEC';
+    const exactEdition=g?.offerType==='EDITION' && (redsec || / edition$/i.test(entry.title)) &&
+      titleKey(g.title)===titleKey(entry.title);
+    if (!g?.id || !(g.offerType==='BASE_GAME'||exactEdition) || !g.categories?.some(c=>c.path==='games') ||
+        g.categories.some(c=>/addons|dlc|demo|bundle|trial/i.test(c.path))) return false;
+    // Epic renamed this base offer. Never strip edition suffixes across unrelated games.
+    if (entry.steamAppId==='292030' && g.id==='9064fdd49de04718abe631788ad5a759' &&
+        g.productSlug==='the-witcher-3-wild-hunt') return true;
+    if (entry.title==='Pixel Gun 3D: PC Edition' && g.id==='a0bb625475844bc9b9ca318f68c09173') return true;
+    if (entry.title==='Space Marine 2' && g.id==='6c6687926a9d47d7a56e53500ca406df') return true;
+    const key=title=>titleKey(title).replace(/ /g,'');
+    return key(g.title) && key(g.title)===key(entry.title);
+  });
+  if (matches.length!==1) return;
+  const g=matches[0], total=g.price?.totalPrice;
+  const slug=(g.offerMappings?.[0]?.pageSlug||g.productSlug)?.replace(/\/home$/,'').replace('/','--');
+  if ((slug && !/^[\w-]+$/.test(slug)) || total?.currencyCode!==currency) return;
+  const {discountPrice:amount,originalPrice:list}=total;
+  const digits=total.currencyInfo?.decimals;
+  if (![amount,list,digits].every(Number.isSafeInteger) || digits<0 || digits>3 ||
+      amount<0 || list<amount) return;
+  const ends=(g.price.lineOffers||[]).flatMap(line=>line.appliedRules||[])
+    .map(rule=>rule.endDate).filter(Boolean).map(Date.parse);
+  if (amount<list && (!ends.length || ends.some(t=>!(t>now)))) return;
+  const verifiedAt=new Date(now).toISOString();
+  return {
+    live:true, verified:true, liveDirect:true, isStandaloneBaseGame:true, priceStatus:'live',
+    epicSlug:entry.slug, productId:g.id, title:entry.title, storeTitle:g.title, country, currency,
+    url:slug?'https://store.epicgames.com/en-US/p/'+slug:
+      'https://store.epicgames.com/en-US/browse?q='+encodeURIComponent(g.title), price:amount/10**digits, regular:list/10**digits,
+    cut:list?Math.round(100*(list-amount)/list):0, verifiedAt, fetchedAt:verifiedAt,
+    expiresAt:amount<list?new Date(Math.min(...ends)).toISOString():null,
+    priceType:amount===0?(list?'giveaway':'free_to_play'):amount<list?'discounted':'standard',
+    format:'Digital',condition:'New'
+  };
+}
+
+export async function readStore(entries,country,currency,request=fetch) {
+  const response=await request(storeURL(entries,country),{signal:AbortSignal.timeout(4500)});
+  if(!response.ok) throw Object.assign(new Error('Epic store request failed'),{status:response.status});
+  const catalog=(await response.json()).data?.Catalog;
+  if(!catalog)throw Error('Missing store results');
+  return entries.map((entry,i)=>storeQuote(entry,catalog['g'+i]?.elements,country,currency)).filter(Boolean);
+}
+
+// Each successful response is published immediately. Never advance a timestamp on failure.
+export function createStoreCache(getCurrency, request=fetch) {
+  const markets=new Map(), flights=new Map(), nextRun=new Map();
+  let pausedUntil=0;
+  function get(country,slug) {
+    const row=markets.get(country)?.get(slug);
+    if(row && Date.now()-Date.parse(row.verifiedAt)<900000 &&
+       (!row.expiresAt||Date.parse(row.expiresAt)>Date.now()))return row;
+  }
+  async function load(country,entries) {
+    if(Date.now()<pausedUntil)return;
+    const currency=getCurrency(country);
+    if(!currency)return;
+    try {
+      const rows=await readStore(entries,country,currency,request);
+      if(!markets.has(country))markets.set(country,new Map());
+      for(const row of rows)markets.get(country).set(row.epicSlug,row);
+      return rows.length;
+    } catch(error) {
+      if(error.status===429)pausedUntil=Date.now()+300000;
+    }
+  }
+  function once(key,work) {
+    if(!flights.has(key))flights.set(key,work().finally(()=>flights.delete(key)));
+    return flights.get(key);
+  }
+  async function detail(country,entry) {
+    const key=country+':'+entry.slug;
+    if(!get(country,entry.slug) && (flights.has(key)||Date.now()>=(nextRun.get(key)||0))){
+      nextRun.set(key,Date.now()+60000);
+      await once(key,()=>load(country,[entry]));
+    }
+    return get(country,entry.slug);
+  }
+  function refresh(country,entries) {
+    return once(country,async()=>{
+      if(Date.now()<(nextRun.get(country)||0))return;
+      const missing=entries.filter(e=>{
+        const row=get(country,e.slug);
+        return !row||Date.now()-Date.parse(row.verifiedAt)>=720000;
+      });
+      for(let i=0;i<missing.length && Date.now()>=pausedUntil;i+=batchSize){
+        await load(country,missing.slice(i,i+batchSize));
+      }
+      nextRun.set(country,Date.now()+180000);
+    });
+  }
+  return {get,detail,refresh};
+}
