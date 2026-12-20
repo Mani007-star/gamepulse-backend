@@ -1,4 +1,4 @@
-import {epicListings} from '../epic-listings.mjs';
+import {epicListings,requiresEpicPurchaseCheck} from '../epic-listings.mjs';
 import {steamCorrections,requiresPackage} from '../steam-pricing.mjs';
 import {readStore,storeError} from '../epic-pricing.mjs';
 import {recoverMarket,steamRecovery,validAlternative} from './store-recovery.mjs';
@@ -10,7 +10,7 @@ const DEFAULT_BACKEND_URL = 'https://gamepulse-backend-ycvb.onrender.com';
 const DEFAULT_FALLBACK_COUNTRY = 'IN';
 const MIN_INDEXABLE_PSEO_GAMES = 3;
 const GOOGLE_SITE_VERIFICATION_TOKEN = 'cnETD4-Ok6V33SLq3oYhHySgx-ccodfOnNGt4BHyroo';
-const BUILD_VERSION = 'r22.4';
+const BUILD_VERSION = 'r22.5';
 
 function getTodayIsoDate() {
   return new Date().toISOString().slice(0, 10);
@@ -1048,7 +1048,8 @@ for(const game of CATALOG){
 }
 for(const g of CATALOG){
   if(g.steamAppId==='1151640'){
-    g.storeNote='Steam sells the original Complete Edition with Remastered. The bundle has separate pricing.';
+    g.storeNote='Steam includes Complete Edition in the Remastered bundle.';
+    g.epicStoreNote='On Epic, Complete Edition requires a redemption code.';
     g.relatedSlug='horizon-zero-dawn-remastered';
   }
   if(g.steamAppId==='2561580'){
@@ -1219,6 +1220,7 @@ function choose(game,region,key,old,o){
     if(o.productId!=='sub/'+game.steamPackageId||o.url!=='https://store.steampowered.com/sub/'+game.steamPackageId+'/')return old;
   }else if(key==='steam' && (!game.steamAppId || String(o.productId)!==String(game.steamAppId) ||
     o.url!=='https://store.steampowered.com/app/'+game.steamAppId+'/' || o.currency!==region.currency))return old;
+  if(key==='epic' && requiresEpicPurchaseCheck(game.slug) && o.epicPurchaseVerified!==true)return old;
   if(key==='epic' && (o.currency!==region.currency || (o.epicSlug && o.epicSlug!==game.slug)))return old;
   if(key==='epic'&&o.matchedSteamId&&String(o.matchedSteamId)!==String(game.steamAppId))return old;
   if(key==='epic' && o.title && !edgeIsStandaloneTitle(o.title,game.title,game.altTitles))return old;
@@ -1914,7 +1916,7 @@ async function fetchSingleGameDeepLivePrices(game, region, backendUrl, ctx, env 
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (d && d.live && d.verified && typeof d.price === 'number') {
-            deep[key] = { epicSlug:d.epicSlug, matchedSteamId:d.matchedSteamId, matchedBy:d.matchedBy, country:d.country, expiresAt:d.expiresAt, title:d.title, subscriptionIncluded:d.subscriptionIncluded, isStandaloneBaseGame:d.isStandaloneBaseGame,
+            deep[key] = { epicPurchaseVerified:d.epicPurchaseVerified, epicSlug:d.epicSlug, matchedSteamId:d.matchedSteamId, matchedBy:d.matchedBy, country:d.country, expiresAt:d.expiresAt, title:d.title, subscriptionIncluded:d.subscriptionIncluded, isStandaloneBaseGame:d.isStandaloneBaseGame,
               productId: d.productId,
               price: d.price,
               regular: d.regular ?? d.price,
@@ -3004,7 +3006,7 @@ body>main{padding-top:14px!important}
       var VERIFIED_SLUG_IDS = boot.verifiedSlugProductIds || {};
       var BLOCKED_ADDON_IDS = new Set(boot.blockedXboxAddonIds || []);
       var BLOCKED_RETAILERS = boot.blockedPhysicalRetailers || [];
-      var BUILD_VER = boot.buildVersion || 'r22.4';
+      var BUILD_VER = boot.buildVersion || 'r22.5';
       var BACKEND_URL = stripTrailingSlashes(window.__GP_BACKEND_URL__ || '');
       var HAS_LIVE_BACKEND = Boolean(BACKEND_URL && BACKEND_URL.indexOf('localhost') === -1 && BACKEND_URL.indexOf('127.0.0.1') === -1);
 
@@ -3503,6 +3505,10 @@ body>main{padding-top:14px!important}
         if (!game || !dom.modalBody) return;
         var reg = getRegion();
         var m = computeOffers(game);
+        var storeNote = game.storeNote;
+        if (game.epicStoreNote && !m.digital.some(o => o.id === 'epic' && o.verified)) {
+          storeNote += ' ' + game.epicStoreNote;
+        }
         var platforms = [];
         var st = game.stores || ['steam'];
         if (st.indexOf('steam') !== -1 || st.indexOf('epic') !== -1 || game.steamAppId) platforms.push('PC');
@@ -3630,7 +3636,7 @@ body>main{padding-top:14px!important}
             '</div>' +
           '</div>' +
           '<div class="space-y-3">' +
-            (game.storeNote?'<p class="text-sm text-amber-200">'+esc(game.storeNote)+(game.relatedSlug?' <a class="underline" href="/games/'+game.relatedSlug+'?country='+reg.code+'">View other edition</a>':'')+'</p>':'')+
+            (storeNote?'<p class="text-sm text-amber-200">'+esc(storeNote)+(game.relatedSlug?' <a class="underline" href="/games/'+game.relatedSlug+'?country='+reg.code+'">View other edition</a>':'')+'</p>':'')+
             '<h3 class="text-xs font-black uppercase tracking-wider text-slate-300">Official Digital Store Comparison (' + esc(reg.flag + ' ' + reg.currency) + ')</h3>' +
             '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">' + digitalHtml + '</div>' +
           '</div>' +
@@ -4665,6 +4671,10 @@ function renderGameResult(game,baseUrl,backendUrl,region,[mergedLive,steamData,t
   const ssrLiveMap = { ...liveMap, [game.id]: mergedLive };
 
   const offers = buildSsrGameOffers(game, region, mergedLive);
+  let storeNote = game.storeNote;
+  if (game.epicStoreNote && !offers.digitalOffers.some(o => o.id === 'epic' && o.verified)) {
+    storeNote += ' ' + game.epicStoreNote;
+  }
   const platforms = getGamePlatformLabels(game);
   const storeNames = getGameStoreLabels(game);
   const canonical = `${baseUrl}/games/${game.slug}`;
@@ -4749,7 +4759,7 @@ function renderGameResult(game,baseUrl,backendUrl,region,[mergedLive,steamData,t
           </div>
           <h1 class="text-2xl sm:text-4xl font-black text-white">${escapeHtml(game.title)} Price &amp; Price History</h1>
           <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">${escapeHtml(metaDescription)}</p>
-          ${game.storeNote?'<p class="text-sm text-amber-200">'+escapeHtml(game.storeNote)+(game.relatedSlug?' <a class="underline" href="/games/'+game.relatedSlug+'?country='+region.code+'">View other edition</a>':'')+'</p>':''}
+          ${storeNote?'<p class="text-sm text-amber-200">'+escapeHtml(storeNote)+(game.relatedSlug?' <a class="underline" href="/games/'+game.relatedSlug+'?country='+region.code+'">View other edition</a>':'')+'</p>':''}
           <div class="pt-1">
             <a href="/games/${escapeHtml(game.slug)}" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-extrabold text-white transition">🔔 Open Interactive Price Comparison &amp; Alerts</a>
           </div>

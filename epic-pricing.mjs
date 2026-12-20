@@ -1,5 +1,5 @@
 // Read the store's regional base-game offers. Aliases let each title succeed independently.
-const fields = 'id title offerType productSlug offerMappings{pageSlug} categories{path} price(country:$country){totalPrice{discountPrice originalPrice currencyCode currencyInfo{decimals}} lineOffers{appliedRules{endDate}}}';
+const fields = 'id title status effectiveDate expiryDate isCodeRedemptionOnly offerType productSlug offerMappings{pageSlug} categories{path} price(country:$country){totalPrice{discountPrice originalPrice currencyCode currencyInfo{decimals}} lineOffers{appliedRules{endDate}}}';
 // Shorter searches work around punctuation and storefront naming differences.
 // They only affect search terms. The returned offer still needs an exact match.
 const searchTerms = new Map([
@@ -25,6 +25,11 @@ export function titleKey(title) {
 export function storeQuote(entry, elements, country, currency, now=Date.now()) {
   if (!Array.isArray(elements)) return;
   const matches = elements.filter(g => {
+    // Even ACTIVE, priced listings can be restricted to redeeming a code.
+    // effectiveDate is the start of the offer, not the game's release date.
+    if (g?.status !== 'ACTIVE' || g.isCodeRedemptionOnly !== false ||
+        !(Date.parse(g.effectiveDate) <= now) ||
+        (g.expiryDate != null && !(Date.parse(g.expiryDate) > now))) return false;
     const redsec=g?.id==='c7507db7d1fb436ca02c4d9e0e6ab4ea' && entry.title==='Battlefield REDSEC';
     const exactEdition=g?.offerType==='EDITION' && (redsec || / edition$/i.test(entry.title)) &&
       titleKey(g.title)===titleKey(entry.title);
@@ -49,14 +54,16 @@ export function storeQuote(entry, elements, country, currency, now=Date.now()) {
   const ends=(g.price.lineOffers||[]).flatMap(line=>line.appliedRules||[])
     .map(rule=>rule.endDate).filter(Boolean).map(Date.parse);
   if (amount<list && (!ends.length || ends.some(t=>!(t>now)))) return;
+  const offerEnd = g.expiryDate == null ? Infinity : Date.parse(g.expiryDate);
+  const expires = amount < list ? Math.min(offerEnd, ...ends) : offerEnd;
   const verifiedAt=new Date(now).toISOString();
   return {
-    live:true, verified:true, liveDirect:true, isStandaloneBaseGame:true, priceStatus:'live',
+    live:true, verified:true, liveDirect:true, epicPurchaseVerified:true, isStandaloneBaseGame:true, priceStatus:'live',
     epicSlug:entry.slug, productId:g.id, title:entry.title, storeTitle:g.title, country, currency,
     url:slug?'https://store.epicgames.com/en-US/p/'+slug:
       'https://store.epicgames.com/en-US/browse?q='+encodeURIComponent(g.title), price:amount/10**digits, regular:list/10**digits,
     cut:list?Math.round(100*(list-amount)/list):0, verifiedAt, fetchedAt:verifiedAt,
-    expiresAt:amount<list?new Date(Math.min(...ends)).toISOString():null,
+    expiresAt:Number.isFinite(expires)?new Date(expires).toISOString():null,
     priceType:amount===0?(list?'giveaway':'free_to_play'):amount<list?'discounted':'standard',
     format:'Digital',condition:'New'
   };

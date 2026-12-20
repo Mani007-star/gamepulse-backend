@@ -1,11 +1,11 @@
 import { addEpicMatches, exactGame, lookupTitles, regionalMatches } from './epic-backup.mjs';
-import { epicListings as reviewedEpicListings } from './epic-listings.mjs';
+import { epicListings as reviewedEpicListings, requiresEpicPurchaseCheck } from './epic-listings.mjs';
 import { steamCorrections, browseURL, steamPrice, steamAlternative } from './steam-pricing.mjs';
 import { createStoreCache, titleKey } from './epic-pricing.mjs';
 import { additions } from './worker/catalogue.mjs';
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
- * Build: r18-stores-r22.4
+ * Build: r18-stores-r22.5
  * ----------------------------------------------------------------
  * Features:
  *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Concept ID & Regional Product IDs)
@@ -70,7 +70,7 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
-const BUILD_VERSION = 'r18-stores-r22.4';
+const BUILD_VERSION = 'r18-stores-r22.5';
 
 // =====================================================================
 // In-Memory TTL Cache (v8 — purged on restart & validated on read/write)
@@ -2443,7 +2443,10 @@ async function epicMatches(){
  }
  // A game can be listed under different Steam and Epic records.
  await addEpicMatches(matches,epicEntries,ids=>epicPost('lookup/id/shop/16/v1',ids),lookupEpicTitle);
- const records=[...matches];
+ const records=[...matches].filter(([,g])=>{
+   const entry=VERIFIED_BY_STEAM_ID.get(String(g.steamId));
+   return !requiresEpicPurchaseCheck(entry?.slug) && !requiresEpicPurchaseCheck(g.slug);
+ });
  if(records.length)setCached('epic-ids13',records,incomplete?180000:21600000);
  return records;
 }
@@ -2550,7 +2553,7 @@ function epicMatchCounts(country){
   return counts;
 }
 function regionalEpicQuote(entry,match,country){
-  if(!match || !entry || String(match.steamId)!==String(entry.steamAppId) ||
+  if(!match || !entry || requiresEpicPurchaseCheck(entry.slug) || String(match.steamId)!==String(entry.steamAppId) ||
      match.price.currency!==PS_LOCALE_MAP[country].currency ||
      !validatePriceBounds(match.price.amount,match.price.currency,{...entry,minPriceInr:null,minPriceUsd:null}).ok)return;
   const listing=reviewedEpicListings.get(entry.slug);
@@ -2570,6 +2573,9 @@ app.get('/api/epic/price', async (req, res) => {
     if(regEntry){
       const direct=await epicStore.detail(country,regEntry);
       if(direct)return res.json(direct);
+      if(requiresEpicPurchaseCheck(regEntry.slug)){
+        return res.json({live:false,verified:false,priceStatus:'unverified',country,rejectedReason:'code_redemption_only'});
+      }
     }
     const cacheKey = `epic_price_v8:${country}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);

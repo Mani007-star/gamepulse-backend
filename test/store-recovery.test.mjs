@@ -14,6 +14,7 @@ const bundle={...option,bundleid:45755,packageid:undefined,included_game_count:2
 const horizon=row(game.steamAppId,'Horizon Zero Dawn Complete Edition',[bundle]);
 const steamResponse=()=>Response.json({response:{store_items:[horizon]}});
 const epicResponse=()=>Response.json({data:{Catalog:{g0:{elements:[{id:'test',title:horizon.name,
+  status:'ACTIVE',isCodeRedemptionOnly:false,effectiveDate:new Date(0).toISOString(),expiryDate:null,
   categories:[{path:'games'}],productSlug:game.slug,offerType:'BASE_GAME',
   price:{totalPrice:{originalPrice:1500,discountPrice:1500,currencyCode:'INR',currencyInfo:{decimals:2}}}}]}}}});
 
