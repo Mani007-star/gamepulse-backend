@@ -1,6 +1,7 @@
 {
   "name": "gamepulse",
   "main": "worker/worker.mjs",
+  "assets": { "directory": "./public", "html_handling": "none", "not_found_handling": "none" },
   "build": { "command": "node --check server.js && node --test test/*.test.mjs" },
   "compatibility_date": "2026-12-15",
   "workers_dev": true,
