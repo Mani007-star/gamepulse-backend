@@ -25,13 +25,13 @@ function setup(t, offers={}, fetcher=async()=>new Response(null,{status:503})){
   return {get,saved,sync:()=>worker.scheduled({},env,ctx)};
 }
 
-test('600 unique pages include the new Steam listings from discovery',async t=>{
+test('1,000 unique pages include the new Steam listings from discovery',async t=>{
   const {get}=setup(t);
   const html=await (await get('/')).text();
   const boot=JSON.parse(html.match(/id="gp-ssr-data"[^>]*>(.*?)<\/script>/s)[1]);
-  assert.equal(boot.gridIds.length,600);
-  assert.equal(new Set(boot.gridIds).size,600);
-  assert.equal(new Set(boot.catalog.map(g=>g.slug)).size,600);
+  assert.equal(boot.gridIds.length,1000);
+  assert.equal(new Set(boot.gridIds).size,1000);
+  assert.equal(new Set(boot.catalog.map(g=>g.slug)).size,1000);
   const source=await readFile(new URL('../server.js',import.meta.url),'utf8');
   const seeds=JSON.parse(source.split('const STEAM_START = ')[1].split(';')[0]);
   assert.equal(additions.length,59);

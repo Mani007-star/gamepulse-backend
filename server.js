@@ -2,10 +2,11 @@ import { addEpicMatches, exactGame, lookupTitles, regionalMatches } from './epic
 import { epicListings as reviewedEpicListings, requiresEpicPurchaseCheck, epicReviewReason, indiaEpicEdition, indiaProducts } from './epic-listings.mjs';
 import { steamCorrections, browseURL, steamPrice, steamAlternative, steamRestriction } from './steam-pricing.mjs';
 import { createStoreCache, titleKey } from './epic-pricing.mjs';
+import { collection } from './worker/collection.mjs';
 import { additions } from './worker/catalogue.mjs';
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
- * Build: r18-stores-r22.7
+ * Build: r18-stores-r23
  * ----------------------------------------------------------------
  * Features:
  *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Concept ID & Regional Product IDs)
@@ -70,7 +71,7 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
-const BUILD_VERSION = 'r18-stores-r22.7';
+const BUILD_VERSION = 'r18-stores-r23';
 
 // =====================================================================
 // In-Memory TTL Cache (v8 — purged on restart & validated on read/write)
@@ -232,6 +233,7 @@ const expansion=[{"title":"A Game About Digging A Hole Together","steamAppId":"4
 for(const e of [...expansion, ...additions])VERIFIED_PRODUCT_REGISTRY.push({...e,key:e.steamAppId,expanded:true});
 const editionListings=[{"id":"gp-grand-theft-auto-the-trilogy-the-definitive-edition","slug":"grand-theft-auto-the-trilogy-the-definitive-edition","title":"Grand Theft Auto: The Trilogy – The Definitive Edition","stores":["steam","xbox","ps"],"xboxBigId":"9MXMJFNZMVWD","xboxTitle":"Grand Theft Auto: The Trilogy – The Definitive Edition","steamAppId":"","steamPackageId":"817628","year":2021,"artworkOverride":"https://store-images.s-microsoft.com/image/apps.24629.13891741615152497.1b51db0f-d07a-4f3e-99a9-33969e284e22.246aecc3-1c89-4dad-97a5-10815d8c0c26","tags":["open world","action","GTA","crime","San Andreas","Vice City","GTA III","GTA 3","trilogy"],"altTitles":[],"edition":"Trilogy bundle"},{"id":"gp-grand-theft-auto-iv","slug":"grand-theft-auto-iv","title":"Grand Theft Auto IV","stores":["xbox"],"xboxBigId":"BRQ2SCZCTXF2","xboxTitle":"Grand Theft Auto IV","steamAppId":"","steamPackageId":null,"year":2008,"artworkOverride":"https://store-images.s-microsoft.com/image/apps.32542.69304479265522151.5b8601c1-35b0-4bad-bcff-f51fb0ce43d8.c79f10c0-c283-400b-ba1e-3d9697084c66","tags":["open world","action","GTA","crime","GTA 4"],"altTitles":[],"edition":"Base game"}];
 for(const g of editionListings)VERIFIED_PRODUCT_REGISTRY.push({...g,key:g.id});
+for(const g of collection)VERIFIED_PRODUCT_REGISTRY.push({...g,key:g.steamAppId,expanded:true});
 for(const game of VERIFIED_PRODUCT_REGISTRY){
  if((reviewedEpicListings.has(game.slug)||indiaProducts.has(game.slug))&&game.stores&&!game.stores.includes('epic'))game.stores.push('epic');
  if(steamCorrections.has(game.slug)){
@@ -1477,6 +1479,8 @@ const STEAM_START = [
   ["371970", "Barony", "dbf26f8eaf1174caa3c266a5194734cdddc4e491/capsule_231x87.jpg"],
   ["1321440", "Cassette Beasts", "capsule_231x87.jpg"]
 ];
+const discoveryIds=new Set(STEAM_START.map(([id])=>id));
+for(const g of collection)if(!discoveryIds.has(g.steamAppId))STEAM_START.push([g.steamAppId,g.title,g.art]);
 const steamSeeds=STEAM_START.map(([id,name,path])=>({id,name,image:'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/'+id+'/'+path}));
 const validId = id => /^[1-9]\d{0,9}$/.test(String(id)) && Number(id)<=4294967295;
 const steamState = {
@@ -1644,9 +1648,18 @@ async function steamVisibility(ids,country) {
 }
 async function regionalSteamBatch(ids,country){
  if(ids.length>80){
-  const tasks=[];
-  for(let i=0;i<ids.length;i+=80)tasks.push(regionalSteamBatch(ids.slice(i,i+80),country));
-  return Object.assign({},...await Promise.all(tasks));
+  // Bound parallel calls to Steam as the catalogue grows.
+  const unique=[...new Set(ids)], records={};
+  let next=0;
+  async function consume(){
+    while(next<unique.length){
+      const group=unique.slice(next,next+80);
+      next+=80;
+      Object.assign(records,await regionalSteamBatch(group,country));
+    }
+  }
+  await Promise.all(Array.from({length:5},consume));
+  return records;
  }
   const currency=PS_LOCALE_MAP[country].currency;
   const [prices,visibility]=await Promise.all([
