@@ -1,4 +1,5 @@
 import { icon, sortControl } from './navigation.mjs';
+import { libraryClient } from './library.mjs';
 import { pricePanel } from './spotlight.mjs';
 
 const filters=`<div class="gp-filters" role="group" aria-label="Filter games">
@@ -12,20 +13,20 @@ const filters=`<div class="gp-filters" role="group" aria-label="Filter games">
   <span id="gpCriteria" hidden>Deal picks are at a tracked low or at least 50% off with no lower paid price recorded for that store in your region.</span>
 </div>`;
 
-export function catalogueTools(size, region) {
+export function catalogueTools(size, region, deals=false) {
   return `<div class="gp-catalogue-bar">
-    <h2 class="gp-trending">${icon('trending',27)}<span>Trending now</span></h2>
+    <h2 class="gp-trending">${icon('trending',27)}<span>${deals?'Browse deals':'Trending now'}</span></h2>
     <span class="gp-total" aria-live="polite">${size.toLocaleString('en-US')} games tracked</span>
     <div class="gp-quick" role="group" aria-label="Quick filters">
-      <button type="button" data-quick="" aria-pressed="true">For you</button>
+      <button type="button" data-quick="" aria-pressed="true">${deals?'All deals':'For you'}</button>
       <button type="button" data-quick="budget" aria-pressed="false"${['IN','US'].includes(region.code)?'':' hidden'}>${region.code==='IN'?'Under ₹500':'Under $10'}</button>
-      <button type="button" data-quick="added" aria-pressed="false">Just added</button>
+      ${deals?'<button type="button" data-quick="half" aria-pressed="false">50%+ off</button>':'<button type="button" data-quick="added" aria-pressed="false">Just added</button>'}
       <button type="button" data-quick="low" aria-pressed="false">Tracked lows</button>
     </div>
     <button type="button" id="gpFilterButton" aria-label="Filters and sorting" aria-controls="gpFilterOptions" aria-expanded="false">
       ${icon('filter',18)}<span>Filters</span>
     </button>
-    <a id="gpViewAll" href="/?view=all&country=${region.code}">View all ${icon('arrow',18)}</a>
+    <a id="gpViewAll"${deals?' hidden':''} href="/?view=all&country=${region.code}">View all ${icon('arrow',18)}</a>
   </div>
   <div id="gpFilterOptions" hidden>${sortControl}${filters}</div>`;
 }
@@ -33,6 +34,7 @@ export function catalogueTools(size, region) {
 export const client=String.raw`
 var gpIcon=${icon.toString()}, makePanel=${pricePanel.toString()};
 var updateFeaturePrice=function(){};
+${libraryClient}
 
 function initShowcase(){
   var section=document.querySelector('.gp-feature');
@@ -187,24 +189,24 @@ function resetFilters(){
 }
 function syncTools(list, filtered){
   if(!storeFilter)return;
-  var all=params.get('view')==='all',heading=document.querySelector('.gp-trending');
+  var deals=boot.initialRoutePath==='/deals',all=params.get('view')==='all',heading=document.querySelector('.gp-trending');
   var library=state.showingLibrary;
   document.getElementById('ssrMainContainer').classList.toggle('gp-filtered',!!gridQuery||library||all);
-  heading.lastChild.textContent=library?'My library':gridQuery?'Search results':
-    collectionFilter.value==='added'?'Just added':collectionFilter.value==='picks'?'Deal picks':filtered?'Matching games':all?'All games':'Trending now';
+  heading.lastChild.textContent=gridQuery?'Search results':library?(libraryMode==='sale'?'On sale':'Saved games'):
+    collectionFilter.value==='added'?'Just added':collectionFilter.value==='picks'?'Deal picks':filtered?'Matching games':deals?'Browse deals':all?'All games':'Trending now';
   var total=heading.nextElementSibling;
   total.textContent=filtered?list.length.toLocaleString('en-US')+(list.length===1?' game':' games'):boot.gridIds.length.toLocaleString('en-US')+' games tracked';
-  total.classList.toggle('is-result',filtered||all);
+  total.classList.toggle('is-result',filtered||all||deals);
   dom.libraryTabBtn.setAttribute('aria-pressed',String(library));
   var home=document.querySelector('[data-home]');
-  if(library)home.removeAttribute('aria-current');else home.setAttribute('aria-current','page');
-  document.getElementById('gpViewAll').hidden=all||library||!!gridQuery;
+  if(!deals){if(library)home.removeAttribute('aria-current');else home.setAttribute('aria-current','page')}
+  document.getElementById('gpViewAll').hidden=deals||all||library||!!gridQuery;
   document.getElementById('gpFilterButton').classList.toggle('active',filterActive()||gridMode!=='featured');
   var isBudget=maxFilter.value===(state.regionCode==='IN'?'500':'10')&&['IN','US'].includes(state.regionCode);
   var low=lowFilter.getAttribute('aria-pressed')==='true';
   document.querySelectorAll('[data-quick]').forEach(function(btn){
     var key=btn.dataset.quick;
-    btn.setAttribute('aria-pressed',String(key==='budget'?isBudget:key==='low'?low:key==='added'?collectionFilter.value==='added':!filterActive()));
+    btn.setAttribute('aria-pressed',String(key==='budget'?isBudget:key==='half'?cutFilter.value==='50':key==='low'?low:key==='added'?collectionFilter.value==='added':!filterActive()));
   });
 }
 
@@ -220,6 +222,7 @@ function setupCatalogue(){
       resetFilters();
       if(!active){
         if(key==='added')collectionFilter.value='added';
+        if(key==='half')cutFilter.value='50';
         if(key==='low')lowFilter.setAttribute('aria-pressed','true');
         if(key==='budget')maxFilter.value=state.regionCode==='IN'?'500':'10';
       }
@@ -277,7 +280,7 @@ function scheduleDraw(){
 }
 function initFilters(){
   if(!storeFilter)return;
-  setupCatalogue();
+  setupCatalogue();bindLibrary();
   if(dom.liveSearchSection)document.getElementById('ssrMainContainer').after(dom.liveSearchSection);
   document.getElementById('gpCurrency').textContent=getRegion().symbol;
   [collectionFilter,storeFilter,genreFilter,cutFilter].forEach(function(el){el.onchange=scheduleDraw});
@@ -294,7 +297,9 @@ function gameList(){
   var max=maxFilter&&maxFilter.value!==''?Math.max(0,Number(maxFilter.value)):Infinity;
   var low=lowFilter?.getAttribute('aria-pressed')==='true';
   var picks=collectionFilter?.value==='picks',added=collectionFilter?.value==='added';
-  var priced=picks||cut||low||max!==Infinity||!!storeFilter?.value;
+  var onlySales=state.showingLibrary&&libraryMode==='sale';
+  var deals=boot.initialRoutePath==='/deals';
+  var priced=picks||cut||low||max!==Infinity||!!storeFilter?.value||onlySales||deals;
   if(storeFilter){
     clearFilters.hidden=!filterActive();
     if(!clearFilters.hidden||state.showingLibrary)dom.liveSearchSection?.classList.add('hidden');
@@ -313,7 +318,7 @@ function gameList(){
     }
     if(priced||gridMode!=='featured'&&gridMode!=='newest'){
       var m=computeOffers(g),o=focus?m.digital.find(function(d){return d.id===focus}):m.best;
-      if(priced&&(!o?.verified||o.price>max||(o.cut||0)<cut||low&&!priceInsight(o)?.low))return false;
+      if(priced&&(!o?.verified||(onlySales||deals)&&!(o.cut>0)||o.price>max||(o.cut||0)<cut||low&&!priceInsight(o)?.low))return false;
       if(picks){
         var insight=priceInsight(o);
         if(!insight||insight.gap||(!insight.low&&o.price*2>o.regular))return false;

@@ -44,7 +44,7 @@ export async function recoverMarket(catalog,map,region,previous,merge,request=fe
     const limit=store==='steam'?40:batchSize*4;
     const selected=eligible.slice(start).concat(eligible.slice(0,start)).filter(g=>{
       const row=map[g.id];
-      const offer=row?.[store]||(store==='steam'&&row?.steamAlternative);
+      const offer=row?.[store]||(store==='steam'&&(row?.steamAlternative||row?.steamRestriction));
       return !offer||Date.now()-Date.parse(offer.verifiedAt)>=3600000;
     }).slice(0,limit);
     const info=stats[store]={requested:0,matched:0,next:start};

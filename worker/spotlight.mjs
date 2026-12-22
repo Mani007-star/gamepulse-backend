@@ -19,6 +19,10 @@ export function homeOrder(catalog) {
   return [...leading, ...catalog.filter(g => !firstRow.includes(g.slug))];
 }
 
+export function fullArt(slug) {
+  return features.some(f=>f[0]===slug)?'/r24/art/'+slug+'.webp':cardArt(slug);
+}
+
 export function cardArt(slug) {
   return illustrated.has(slug) ? '/r24/art/'+slug+'-card.webp' : '';
 }
