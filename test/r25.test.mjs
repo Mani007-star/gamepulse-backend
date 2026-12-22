@@ -5,7 +5,7 @@ import {collection} from '../worker/collection.mjs';
 import {steamRestriction,steamPrice} from '../steam-pricing.mjs';
 import {publicEpicDeal,regionalMatches} from '../epic-backup.mjs';
 import {steamRecovery,recoverMarket} from '../worker/store-recovery.mjs';
-import {digitalPanel} from '../worker/detail.mjs';
+import {alertControls,digitalPanel} from '../worker/detail.mjs';
 import {historyMarkup} from '../worker/history.mjs';
 
 const region={code:'IN',currency:'INR'};
@@ -88,6 +88,15 @@ test('history renders chronological data newest first and retains zero without a
   assert.match(html,/Lowest recorded ₹0/);
   assert.doesNotMatch(html,/Epic Games|NaN/);
   assert.equal(historyMarkup([['Steam',null]],region,money,5),'');
+});
+
+test('price targets support native keyboard submission, including a zero target, without submitting bookmarks',()=>{
+  const html=alertControls(true,true,0,{...region,symbol:'₹'},String,()=>'');
+  const form=html.match(/<form class="lab-target">(.*?)<\/form>/s)[1];
+  assert.match(form,/required aria-label="Alert target in INR"/);
+  assert.match(form,/enterkeyhint="done" value="0"/);
+  assert.match(form,/type="submit"[^>]*>Update alert/);
+  assert.doesNotMatch(form,/modalSaveLibBtn/);
 });
 
 test('rank verified offers, keep ties and isolate other editions and unsafe links',()=>{

@@ -51,7 +51,7 @@ export function digitalPanel(offers,region,money,esc,time,mark) {
 
 export function alertControls(hasGame,hasAlert,target,region,esc,mark) {
   return '<button id="modalSaveLibBtn" type="button" aria-pressed="'+hasGame+'">'+mark('bookmark',18)+(hasGame?'Saved':'Save game')+'</button>'+
-    '<div class="lab-target">'+mark('bell',17)+'<label for="modalAlertTarget">Alert at '+esc(region.symbol)+'</label>'+
-    '<input id="modalAlertTarget" type="number" aria-label="Alert target" placeholder="Target" min="0" step="any" inputmode="decimal" value="'+esc(String(target))+'">'+
-    '<button id="modalSetAlertBtn" type="button">'+(hasAlert?'Update alert':'Set alert')+'</button></div>';
+    '<form class="lab-target">'+mark('bell',17)+'<label for="modalAlertTarget">Alert at '+esc(region.symbol)+'</label>'+
+    '<input id="modalAlertTarget" type="number" required aria-label="Alert target in '+esc(region.currency)+'" placeholder="Target" min="0" step="any" inputmode="decimal" enterkeyhint="done" value="'+esc(String(target))+'">'+
+    '<button id="modalSetAlertBtn" type="submit" aria-live="polite">'+(hasAlert?'Update alert':'Set alert')+'</button></form>';
 }

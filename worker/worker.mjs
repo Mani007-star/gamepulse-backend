@@ -3519,8 +3519,9 @@ function renderPageShell({
         }
 
         var alertBtn = document.getElementById('modalSetAlertBtn');
-        if (alertBtn) {
-          alertBtn.addEventListener('click', function() {
+        if (alertBtn?.form) {
+          alertBtn.form.addEventListener('submit', function(ev) {
+            ev.preventDefault();
             var inp = document.getElementById('modalAlertTarget');
             var val = Number(inp.value);
             if (!inp.value||!Number.isFinite(val)||val<0||val!==Number(val.toFixed(reg.code==='IN'?2:reg.decimals))) {
