@@ -118,6 +118,11 @@ test('homepage search supports abbreviations, filters, saved games, regional pri
   assert.equal(search('rdr2')[0],'red-dead-redemption-2');
   assert.equal(search('hollow knight')[0],game.slug);
   assert.deepEqual(search('','featured','IN',[id]),[game.slug]);
+  fields.gpCollection.value='added';
+  assert.equal(search().length,400);
+  fields.gpCollection.value='picks';
+  assert.deepEqual(search(),[game.slug]);
+  fields.gpCollection.value='';
   fields.gpStore.value='steam';
   assert.deepEqual(search('','price_desc'),[other.slug,game.slug]);
   fields.gpCut.value='50';

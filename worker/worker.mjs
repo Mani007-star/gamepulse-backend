@@ -1039,7 +1039,7 @@ function registerSteamRow(row){
 for(const row of [...expansion,...additions])registerSteamRow(row);
 const editionListings=[{"id":"gp-grand-theft-auto-the-trilogy-the-definitive-edition","slug":"grand-theft-auto-the-trilogy-the-definitive-edition","title":"Grand Theft Auto: The Trilogy – The Definitive Edition","stores":["steam","xbox","ps"],"xboxBigId":"9MXMJFNZMVWD","xboxTitle":"Grand Theft Auto: The Trilogy – The Definitive Edition","steamAppId":"","steamPackageId":"817628","year":2021,"artworkOverride":"https://store-images.s-microsoft.com/image/apps.24629.13891741615152497.1b51db0f-d07a-4f3e-99a9-33969e284e22.246aecc3-1c89-4dad-97a5-10815d8c0c26","tags":["open world","action","GTA","crime","San Andreas","Vice City","GTA III","GTA 3","trilogy"],"altTitles":[],"edition":"Trilogy bundle"},{"id":"gp-grand-theft-auto-iv","slug":"grand-theft-auto-iv","title":"Grand Theft Auto IV","stores":["xbox"],"xboxBigId":"BRQ2SCZCTXF2","xboxTitle":"Grand Theft Auto IV","steamAppId":"","steamPackageId":null,"year":2008,"artworkOverride":"https://store-images.s-microsoft.com/image/apps.32542.69304479265522151.5b8601c1-35b0-4bad-bcff-f51fb0ce43d8.c79f10c0-c283-400b-ba1e-3d9697084c66","tags":["open world","action","GTA","crime","GTA 4"],"altTitles":[],"edition":"Base game"}];
 for(const g of editionListings)registerCatalogGame(g);
-for(const row of collection)registerSteamRow(row);
+for(const row of collection)registerSteamRow({...row,recent:true});
 for(const game of CATALOG){
  if(['12210','949230','1363080'].includes(game.steamAppId)){
    game.stores=game.stores.filter(s=>s!=='xbox');
@@ -3382,7 +3382,8 @@ body>main{padding-top:14px!important}
         var heading=document.querySelector('.gp-trending');
         if(heading){
           document.getElementById('ssrMainContainer').classList.toggle('gp-filtered',!!gridQuery||state.showingLibrary);
-          heading.lastChild.textContent=state.showingLibrary?'My library':gridQuery?'Search results':filtered?'Matching games':'Trending games';
+          heading.lastChild.textContent=state.showingLibrary?'My library':gridQuery?'Search results':
+            collectionFilter?.value==='added'?'Just added':collectionFilter?.value==='picks'?'Deal picks':filtered?'Matching games':'Trending games';
           heading.nextElementSibling.textContent=filtered?list.length+(list.length===1?' game':' games'):boot.gridIds.length.toLocaleString('en-US')+' games tracked';
           if(dom.libraryTabBtn)dom.libraryTabBtn.setAttribute('aria-pressed',String(state.showingLibrary));
         }
@@ -3779,7 +3780,7 @@ body>main{padding-top:14px!important}
       }
       // Re-evaluate discounts on open catalogue pages without polling stores.
       if(gridHost)setInterval(function(){
-        if(!document.hidden){if(filterActive())redraw(false);else updateVisibleCardsForRegion()}
+        if(!document.hidden){if(filterActive()||gridMode!=='featured')redraw(false);else updateVisibleCardsForRegion()}
       },60000);
       var priceRetryTimer,priceGeneration=0;
       // Recheck saved targets on visible catalogue pages at the normal refresh cadence.

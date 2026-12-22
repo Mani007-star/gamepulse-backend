@@ -34,12 +34,14 @@ export function showcase(bySlug){
 }
 
 export const filters=`<div class="gp-filters" role="group" aria-label="Filter games">
+  <select aria-label="Collection" id="gpCollection"><option value="">All games</option><option value="added">Just added</option><option value="picks">Deal picks</option></select>
   <select aria-label="Store" id="gpStore"><option value="">All stores</option><option value="steam">Steam</option><option value="epic">Epic Games</option><option value="ps">PlayStation</option><option value="xbox">Xbox</option></select>
   <select aria-label="Genre" id="gpGenre"><option value="">All genres</option>${['Action','Adventure','RPG','Racing','Simulation','Strategy','Horror','Shooter','Puzzle','Open world','Multiplayer','Co-op'].map(g=>'<option value="'+g.toLowerCase()+'">'+g+'</option>').join('')}</select>
   <label class="gp-budget"><span id="gpCurrency"></span><input type="number" inputmode="decimal" aria-label="Maximum price" placeholder="Max price" id="gpMax" min="0" step="any"></label>
   <select aria-label="Discount" id="gpCut"><option value="">Any discount</option><option value="1">On sale</option><option value="25">25%+ off</option><option value="50">50%+ off</option><option value="75">75%+ off</option></select>
   <button type="button" id="gpLow" aria-pressed="false">Tracked lows</button>
   <button type="button" id="gpReset" data-reset hidden>Clear filters</button>
+  <span id="gpCriteria" hidden>Deal picks are at a tracked low or at least 50% off with no lower paid price recorded for that store in your region.</span>
 </div>`;
 
 export const theme=`/* R23. Isolate perspective to the featured cover so sticky navigation,
@@ -121,6 +123,7 @@ body>header>div:first-child{padding-block:13px}
 .gp-budget input{padding:0 2px;background:transparent;color:inherit;width:84px;border:none;outline:0}
 .gp-budget input::placeholder{color:#bdc5db}
 .gp-filters [data-reset]{background:transparent;color:var(--mint);border:0}
+#gpCriteria{flex-basis:100%;grid-column:1/-1;color:#c4d1eb;font-size:13px;line-height:1.6}
 .gp-filters [hidden],#moreGames[hidden],.gp-nav-menu[hidden],.gp-signal:empty,.gp-alert-status:empty{display:none}
 .gp-nav-menu{position:absolute;top:100%;right:max(14px,calc((100% - 1230px)/2));min-width:min(480px,94vw);display:grid;grid-template-columns:1fr 1fr;background:#111623;box-shadow:0 18px 45px #0008;border:1px solid #323b50;border-radius:0 0 18px 18px;padding:10px;max-height:65dvh;overflow:auto}
 .gp-nav-menu a,.gp-nav-menu button{color:#e5e9f7;text-align:left;font-size:13px;padding:12px 14px;font-weight:600;border-radius:8px}
@@ -196,11 +199,14 @@ body>header>div:first-child{padding-block:13px}
 @media(max-width:479px){
 .gp-categories{gap:4px}
 .gp-categories .gp-arrow{flex-basis:27px}
-#sortWrap select{width:108px;font-size:11px}
+#sortWrap select{width:100%;font-size:11px}
 .gp-brand{font-size:19px}
 #authBtn{padding-inline:9px}
 }
-@media(prefers-reduced-motion:reduce){.gp-stage *,.gp-pager *,.gp-actions a,[data-game-card]{transition:none!important;animation:none!important;transform:none}.gp-stage .gp-top,.gp-stage .gp-edge{display:none}}
+@media(prefers-reduced-motion:reduce){
+.gp-stage *,.gp-pager *,.gp-actions a,[data-game-card],[data-game-card] img{transition:none!important;animation:none!important}
+.gp-actions a:hover,[data-game-card]:hover,[data-game-card]:hover img{transform:none!important}
+}
 `;
 
 export const client=String.raw`
@@ -281,7 +287,7 @@ function initBrowse(){
   });
 }
 
-var storeFilter=document.getElementById('gpStore'),genreFilter=document.getElementById('gpGenre'),
+var collectionFilter=document.getElementById('gpCollection'),storeFilter=document.getElementById('gpStore'),genreFilter=document.getElementById('gpGenre'),
   cutFilter=document.getElementById('gpCut'),maxFilter=document.getElementById('gpMax'),
   lowFilter=document.getElementById('gpLow'),clearFilters=document.getElementById('gpReset');
 var index=new Map(),lastFilterFrame;
@@ -294,7 +300,7 @@ function buildIndex(){
   });
 }
 function filterActive(){
-  return !!(storeFilter&&(storeFilter.value||genreFilter.value||cutFilter.value||maxFilter.value||lowFilter.getAttribute('aria-pressed')==='true'));
+  return !!(storeFilter&&(collectionFilter.value||storeFilter.value||genreFilter.value||cutFilter.value||maxFilter.value||lowFilter.getAttribute('aria-pressed')==='true'));
 }
 function scheduleDraw(){
   cancelAnimationFrame(lastFilterFrame);
@@ -304,13 +310,13 @@ function initFilters(){
   if(!storeFilter)return;
   if(dom.liveSearchSection)document.getElementById('ssrMainContainer').after(dom.liveSearchSection);
   document.getElementById('gpCurrency').textContent=getRegion().symbol;
-  [storeFilter,genreFilter,cutFilter].forEach(function(el){el.onchange=scheduleDraw});
+  [collectionFilter,storeFilter,genreFilter,cutFilter].forEach(function(el){el.onchange=scheduleDraw});
   maxFilter.oninput=scheduleDraw;
   lowFilter.onclick=function(){lowFilter.setAttribute('aria-pressed',String(lowFilter.getAttribute('aria-pressed')!=='true'));redraw(true)};
   clearFilters.onclick=function(){
-    storeFilter.value=genreFilter.value=cutFilter.value=maxFilter.value='';
+    collectionFilter.value=storeFilter.value=genreFilter.value=cutFilter.value=maxFilter.value='';
     lowFilter.setAttribute('aria-pressed','false');
-    redraw(true);storeFilter.focus();
+    redraw(true);collectionFilter.focus();
   };
 }
 function gameList(){
@@ -318,15 +324,17 @@ function gameList(){
   var focus=storeFocusKey(),genre=searchKey(genreFilter?.value),cut=Number(cutFilter?.value||0);
   var max=maxFilter&&maxFilter.value!==''?Math.max(0,Number(maxFilter.value)):Infinity;
   var low=lowFilter?.getAttribute('aria-pressed')==='true';
-  var priced=cut||low||max!==Infinity||!!storeFilter?.value;
+  var picks=collectionFilter?.value==='picks',added=collectionFilter?.value==='added';
+  var priced=picks||cut||low||max!==Infinity||!!storeFilter?.value;
   if(storeFilter){
     clearFilters.hidden=!filterActive();
     if(!clearFilters.hidden||state.showingLibrary)dom.liveSearchSection?.classList.add('hidden');
-    [storeFilter,cutFilter,genreFilter].forEach(function(el){el.classList.toggle('active',!!el.value)});
+    document.getElementById('gpCriteria').hidden=!picks;
+    [collectionFilter,storeFilter,cutFilter,genreFilter].forEach(function(el){el.classList.toggle('active',!!el.value)});
   }
   var scores=new Map(),values=new Map();
   var list=boot.gridIds.map(function(id){return byId.get(id)}).filter(function(g){
-    if(!g||state.showingLibrary&&!state.library.includes(g.id))return false;
+    if(!g||added&&!g.recent||state.showingLibrary&&!state.library.includes(g.id))return false;
     var doc=index.get(g.id);
     if(genre&&!doc.tags.includes(genre))return false;
     if(query){
@@ -337,12 +345,17 @@ function gameList(){
     if(priced||gridMode!=='featured'&&gridMode!=='newest'){
       var m=computeOffers(g),o=focus?m.digital.find(function(d){return d.id===focus}):m.best;
       if(priced&&(!o?.verified||o.price>max||(o.cut||0)<cut||low&&!priceInsight(o)?.low))return false;
+      if(picks){
+        var insight=priceInsight(o);
+        if(!insight||insight.gap||(!insight.low&&o.price*2>o.regular))return false;
+      }
       values.set(g,o?.verified?o:{price:null,cut:0});
     }
     return true;
   });
   if(gridMode==='featured'){
     if(query)list.sort(function(a,b){return scores.get(b)-scores.get(a)});
+    else if(picks)list.sort(function(a,b){return values.get(b).cut-values.get(a).cut});
   }else if(gridMode==='newest')list.sort(function(a,b){return b.year-a.year});
   else list.sort(function(a,b){
     var x=values.get(a),y=values.get(b);
@@ -355,7 +368,7 @@ function gameList(){
 
 var noticeTimer;
 function syncAlerts(){
-  var region=getRegion(),hits=[];
+  var region=getRegion(),hits=[],notice=document.getElementById('gpNotice');
   state.alerts.forEach(function(al){
     var game=byId.get(al.gameId);
     if(!game)return;
@@ -366,7 +379,8 @@ function syncAlerts(){
     if(result==='tracking'){if(safeStoreGet(key,''))safeStoreSet(key,'');return}
     hits.push(al);
     if(safeStoreGet(key,'')!==String(al.target)){
-      var notice=document.getElementById('gpNotice');
+      notice.dataset.alert=al.id;
+      notice.dataset.target=String(al.target);
       notice.textContent=al.title+' reached your target at '+formatMoney(best.price,region)+' · View alerts';
       notice.onclick=function(){notice.textContent='';dom.alertsBtn.click()};
       clearTimeout(noticeTimer);
@@ -374,6 +388,9 @@ function syncAlerts(){
       safeStoreSet(key,String(al.target));
     }
   });
+  if(notice.textContent&&!hits.some(function(al){return String(al.id)===notice.dataset.alert&&String(al.target)===notice.dataset.target})){
+    clearTimeout(noticeTimer);notice.textContent='';
+  }
   dom.alertsBtn.dataset.hit=String(hits.length>0);
   dom.alertsBtn.setAttribute('aria-label','Price alerts, '+hits.length+' targets reached');
   if(!dom.alertsModal.classList.contains('hidden'))renderAlertsList();
