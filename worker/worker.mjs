@@ -1,5 +1,7 @@
 import {collection} from './collection.mjs';
-import {showcase,filters,theme,client} from './showroom.mjs';
+import { navigation } from './navigation.mjs';
+import { showcase, firstFeature, homeOrder, homeCard, cardArt } from './spotlight.mjs';
+import { catalogueTools, client } from './showroom.mjs';
 import {priceInsight,recordedLow,alertState,searchKey,adviceMarkup} from './insights.mjs';
 import {recordChanges,describeChanges} from './coverage-changes.mjs';
 import {epicListings,epicReviewReason,indiaEpicEdition,indiaProducts} from '../epic-listings.mjs';
@@ -14,7 +16,7 @@ const DEFAULT_BACKEND_URL = 'https://gamepulse-backend-ycvb.onrender.com';
 const DEFAULT_FALLBACK_COUNTRY = 'IN';
 const MIN_INDEXABLE_PSEO_GAMES = 3;
 const GOOGLE_SITE_VERIFICATION_TOKEN = 'cnETD4-Ok6V33SLq3oYhHySgx-ccodfOnNGt4BHyroo';
-const BUILD_VERSION = 'r23';
+const BUILD_VERSION = 'r24';
 
 function getTodayIsoDate() {
   return new Date().toISOString().slice(0, 10);
@@ -92,7 +94,7 @@ const REGIONS = {
 const VERIFIED_PRODUCT_IDS = {
   '3764200': { steamAppId: '3764200', xboxBigId: '9NMFWR0NRLZS', psConceptId: '10015533', psRegionProductIds: { IN: 'EP0102-PPSA25337_00-REREQUIEM0000000', US: 'UP0102-PPSA25336_00-REREQUIEM0000000' }, altTitles: ['Resident Evil Requiem PS5', 'Resident Evil 9'], edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
   '3321460': { steamAppId: '3321460', xboxBigId: '9P6HVHDP2PGK', psConceptId: '10006794', psRegionProductIds: { IN: 'UP4162-PPSA25286_00-0653729629077452', US: 'UP4062-PPSA14943_00-CRIMSONDESERT000' }, altTitles: ['Crimson Desert Enhanced', 'Crimson Desert PS5', 'Crimson Desert Standard Edition'], edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
-  '2483190': { steamAppId: '2483190', xboxBigId: '9N431PX143P8', psConceptId: '10016840', altTitles: ['Forza Horizon 6 PS5', 'Forza Horizon 6 Standard Edition'], edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
+  '2483190': { steamAppId: '2483190', xboxBigId: '9N431PX143P8', psConceptId: '10016335', altTitles: ['Forza Horizon 6 PS5', 'Forza Horizon 6 Standard Edition'], edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7500, minPriceUsd: 25, maxPriceUsd: 95 },
   '1245620': { steamAppId: '1245620', xboxBigId: '9P3J32CTXLRZ', psConceptId: '10000333', altTitles: ['ELDEN RING PS4 & PS5', 'Elden Ring PS5'], edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 6500, minPriceUsd: 18, maxPriceUsd: 85 },
   '1091500': { steamAppId: '1091500', xboxBigId: 'BX3M8L83BBRW', psConceptId: '234567', altTitles: ['Cyberpunk 2077 PS4 & PS5', 'Cyberpunk 2077 PS5'], edition: 'Standard Edition', minPriceInr: 800, maxPriceInr: 6000, minPriceUsd: 12, maxPriceUsd: 85 },
   '1174180': { steamAppId: '1174180', xboxBigId: '9N2ZDN7NWQKV', psConceptId: '227490', altTitles: ['Red Dead Redemption 2 PS4'], edition: 'Standard Edition', minPriceInr: 700, maxPriceInr: 6000, minPriceUsd: 10, maxPriceUsd: 85 },
@@ -133,7 +135,7 @@ const VERIFIED_PRODUCT_IDS = {
   '264710': { steamAppId: '264710', xboxBigId: 'BX3S1Q5DVHRD', psConceptId: '231079', altTitles: ['Subnautica PS4 & PS5'], edition: 'Standard Edition', minPriceInr: 250, maxPriceInr: 3000, minPriceUsd: 6, maxPriceUsd: 45 },
   '1145360': { steamAppId: '1145360', xboxBigId: '9P8DL6W0JBB8', psConceptId: '10002648', altTitles: ['Hades PS4 & PS5'], edition: 'Standard Edition', minPriceInr: 250, maxPriceInr: 2500, minPriceUsd: 6, maxPriceUsd: 35 },
   '2358720': { steamAppId: '2358720', xboxBigId: null, psConceptId: '10007144', altTitles: ['Black Myth: Wukong PS5'], edition: 'Standard Edition', minPriceInr: 1800, maxPriceInr: 7000, minPriceUsd: 25, maxPriceUsd: 85 },
-  '1593500': { steamAppId: '1593500', xboxBigId: null, psConceptId: '227319', altTitles: ['God of War PS4'], edition: 'Standard Edition', minPriceInr: 500, maxPriceInr: 5500, minPriceUsd: 8, maxPriceUsd: 70 },
+  '1593500': { steamAppId: '1593500', xboxBigId: null, psConceptId: '227770', altTitles: ['God of War PS4'], edition: 'Standard Edition', minPriceInr: 500, maxPriceInr: 5500, minPriceUsd: 8, maxPriceUsd: 70 },
   '2215430': { steamAppId: '2215430', xboxBigId: null, psConceptId: '233202', altTitles: ["Ghost of Tsushima Director's Cut", 'Ghost of Tsushima'], edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 6500, minPriceUsd: 20, maxPriceUsd: 85 },
   '1817070': { steamAppId: '1817070', xboxBigId: null, psConceptId: '10000908', altTitles: ["Marvel's Spider-Man Remastered"], edition: 'Standard Edition', minPriceInr: 1200, maxPriceInr: 5500, minPriceUsd: 20, maxPriceUsd: 75 },
   '2651280': { steamAppId: '2651280', xboxBigId: null, psConceptId: '10002456', altTitles: ["Marvel's Spider-Man 2", "Marvel's Spider-Man 2 PS5"], edition: 'Standard Edition', minPriceInr: 2000, maxPriceInr: 6500, minPriceUsd: 30, maxPriceUsd: 85 },
@@ -1126,20 +1128,29 @@ function escapeHtml(str) {
     .replaceAll("'", '&#39;');
 }
 
-function formatMoney(amount, region) {
+// A catalogue repaint can format hundreds of prices. Reuse the formatter for
+// each regional precision, retaining paise on fractional Indian prices.
+const moneyFormats = new Map();
+function displayMoney(amount, region, formats) {
   if (amount === null || amount === undefined || Number.isNaN(Number(amount))) return 'Price unavailable';
   const val = Number(amount);
   if (val <= 0) return 'FREE';
+  const digits = region.code==='IN' && !Number.isInteger(val) ? 2 : region.decimals;
+  const key = region.code+':'+digits;
   try {
-    return new Intl.NumberFormat(region.locale, {
+    if (!formats.has(key)) formats.set(key,new Intl.NumberFormat(region.locale, {
       style: 'currency',
       currency: region.currency,
-      minimumFractionDigits: region.code==='IN'&&!Number.isInteger(val)?2:region.decimals,
+      minimumFractionDigits: digits,
       maximumFractionDigits: region.code==='IN'?2:region.decimals,
-    }).format(val);
+    }));
+    return formats.get(key).format(val);
   } catch {
-    return `${region.symbol}${val.toFixed(region.decimals)}`;
+    return region.symbol + val.toFixed(region.decimals);
   }
+}
+function formatMoney(amount, region) {
+  return displayMoney(amount,region,moneyFormats);
 }
 
 function getGameArtworkUrl(game) {
@@ -2638,7 +2649,7 @@ function renderPageShell({
   const bootPayload = JSON.stringify({
     gridIds,gridPrices,
     catalog: visible.map(({artworkOverride,heroBlurb,...g})=>{
-      const row={...g,artworkUrl:artworkOverride||getGameArtworkUrl(g)};
+      const row={...g,artworkUrl:(initialRoutePath==='/' && cardArt(g.slug))||artworkOverride||getGameArtworkUrl(g)};
       for(const key of Object.keys(row))if(row[key]==null||Array.isArray(row[key])&&!row[key].length)delete row[key];
       return row;
     }),
@@ -2651,6 +2662,7 @@ function renderPageShell({
     buildVersion: BUILD_VERSION,
     initialGameSlug,
     initialRoutePath,
+    regionalListing: !lockedRegionCode && PROGRAMMATIC_PAGES_BY_PATH.has(initialRoutePath),
     regionCode: region.code,
     lockedRegionCode,
   }).replaceAll('<', '\\u003c');
@@ -2661,11 +2673,6 @@ function renderPageShell({
         `<option value="${r.code}"${r.code === region.code ? ' selected' : ''}>${r.flag} ${r.code} (${r.currency})</option>`
     )
     .join('');
-
-  const navClass = (path, colorClass = 'text-slate-200 hover:border-indigo-500/60') =>
-    initialRoutePath === path
-      ? 'gp-tab gp-current px-3 py-1.5 rounded-xl border border-indigo-400/80 bg-indigo-600/25 text-white whitespace-nowrap'
-      : `gp-tab px-3 py-1.5 rounded-xl border border-slate-800 bg-slate-900/80 ${colorClass} whitespace-nowrap`;
 
   return `<!DOCTYPE html>
 <html lang="en" class="dark">
@@ -2687,7 +2694,11 @@ function renderPageShell({
   <meta id="twitterTitle" name="twitter:title" content="${escapeHtml(title)}" />
   <meta id="twitterDescription" name="twitter:description" content="${escapeHtml(description)}" />
   <meta id="twitterImage" name="twitter:image" content="${escapeHtml(ogImage)}" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236366f1'/%3E%3Cpath d='M18 4L7 18h8l-1 10 11-14h-8l1-10z' fill='%23fff'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml" href="/r24/pulse.svg" />
+  <meta name="theme-color" content="#080b0e" />
+  <link rel="preload" href="/r24/fonts/inter.woff2" as="font" type="font/woff2" crossorigin />
+  ${initialRoutePath==='/'?`<link rel="preload" href="/r24/art/${firstFeature}.webp" as="image" fetchpriority="high" />
+  <link rel="preload" href="/r24/fonts/cinzel.woff2" as="font" type="font/woff2" crossorigin />`:''}
   <link rel="preconnect" href="https://shared.fastly.steamstatic.com" crossorigin />
   <link rel="dns-prefetch" href="https://shared.fastly.steamstatic.com" />
   <script id="dynamicJsonLd" type="application/ld+json">${safeJsonLd}</script>
@@ -2696,118 +2707,8 @@ function renderPageShell({
     body { font-family: Inter, system-ui, -apple-system, sans-serif; background-color: #070b14; color: #f8fafc; overflow-x: hidden; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-    .gp-categories{display:flex;align-items:center;gap:8px;min-width:0}
-    #dealTabs{flex:1 1 auto;min-width:0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;display:flex;align-items:center;padding:4px 2px}
-    #dealTabs>*{flex:none}
-    .gp-arrow{display:grid;place-items:center;flex:0 0 38px;height:38px;border:1px solid #465382;border-radius:12px;background:#1c2645;color:#e0e7ff;transition:background .15s,border-color .15s}
-    .gp-arrow:hover:enabled{background:#4338ca;border-color:#818cf8}
-    .gp-arrow:disabled{background:#0d1422;border-color:#202b42;color:#64748b;cursor:default}
-    .gp-arrow:focus-visible,#dealTabs>*:focus-visible,.gp-sort:focus-within{outline:2px solid #a5b4fc;outline-offset:1px}
-    .gp-arrow[hidden],.gp-sort[hidden]{display:none}
-    .gp-sort{position:relative;flex:none;border-radius:12px}
-    .gp-sort svg{display:none}
-    @media(max-width:760px){
-      .gp-categories{gap:5px}
-      .gp-sort{display:grid;place-items:center;width:38px;height:40px;color:#cbd5e1;background:#111b32;border:1px solid #334155}
-      .gp-sort svg{display:block;pointer-events:none}
-      .gp-sort select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
-      .gp-arrow{height:40px}
-    }
-    .card-hover { transition: transform 0.2s ease, border-color 0.2s ease; }
-    .card-hover:hover { transform: translateY(-3px); }
-:root{--mint:#50e8bf;--ink:#090d12;--line:#27313b;--panel:#131a22;color-scheme:dark}
-body.min-h-screen{background:var(--ink);font-family:Inter,"Segoe UI",Arial,sans-serif}
-body>header.sticky,body>header>div:nth-child(2){background:#0d1219f7;border-color:#212933}
-body>header>div:first-child{padding-block:16px}
-.gp-brand,.gp-actions,.gp-actions a,.gp-offer,.gp-kicker,.gp-trending,.gp-guides,.gp-guides strong{display:flex;align-items:center}
-.gp-brand{color:white;gap:8px;font-size:25px;font-weight:800;letter-spacing:-1px}
-.gp-brand b,.gp-brand svg,.gp-trending svg,.gp-guides svg{color:var(--mint)}
-#searchForm>svg{position:absolute;left:16px;top:50%;transform:translateY(-50%);color:#9daab9}
-#searchInput,#regionSelect,#alertsBtn,#sortWrap select,header .gp-arrow{background:#151d26;border-color:#2c3743;border-radius:10px;color:#ebf1f7}
-#searchInput{padding-left:45px}
-#searchInput:focus{border-color:var(--mint);box-shadow:0 0 0 2px #4eeabd33}
-#authBtn,.gp-actions a:first-child{background:var(--mint);color:#05231c;border-radius:10px}
-#authBtn{padding-inline:19px;font-size:13px}
-#alertsBtn,#authBtn,#regionSelect{height:40px}
-#dealTabs>*{background:transparent;border:0;color:#afbaca;padding:9px 12px;font-size:13px;font-weight:600;border-radius:8px}
-#dealTabs>.gp-current,#dealTabs>*:hover,header .gp-arrow:enabled:hover{color:var(--mint);background:#17322f}
-header .gp-arrow:disabled{opacity:.5}
-:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
-#liveSearchSection.hidden+#ssrMainContainer{margin-top:0}
-#ssrMainContainer>.gp-feature{isolation:isolate;position:relative;overflow:hidden;background:#0c1b21;border-radius:20px;border:1px solid #2b4143}
-.gp-feature>img,.gp-feature:after{position:absolute;right:0;top:0;height:100%;z-index:-2;object-fit:cover;width:78%}
-.gp-feature:after{content:"";width:100%;z-index:-1;background:linear-gradient(90deg,#0d1c21 0%,#0d1c21 22%,#0d1c21dc 32%,transparent 58%),linear-gradient(0deg,#04090e77,transparent 32%)}
-.gp-feature-copy{padding:36px 42px;max-width:520px}
-.gp-kicker{color:var(--mint);text-transform:uppercase;letter-spacing:2px;font-size:11px;font-weight:800;gap:10px}
-.gp-kicker i{width:7px;height:7px;background:currentColor;border-radius:50%;box-shadow:0 0 0 4px #4ceabb22}
-.gp-feature h1{font-size:clamp(40px,4.35vw,62px);letter-spacing:-.045em;font-weight:850;line-height:1.12;margin:11px 0 9px;color:#fff}
-.gp-feature p{color:#c1ccd0;max-width:390px;font-size:15px;line-height:1.55}
-.gp-offer{margin:18px 0;gap:11px;flex-wrap:wrap}
-.gp-offer strong{font-size:27px;letter-spacing:-.6px;color:white}
-.gp-offer s,.gp-offer span{font-size:14px;color:#b5c3cb}
-.gp-offer span{padding-left:11px;border-left:1px solid #526166;font-size:13px}
-.gp-offer b,[data-game-card] [data-card-cut]{color:#07261c;background:var(--mint);font-weight:800;font-size:13px;border-radius:6px;padding:3px 8px}
-.gp-offer :empty{display:none}
-.gp-actions{gap:12px}
-.gp-actions a{gap:13px;background:#ffffff0c;border:1px solid #ffffff38;border-radius:10px;padding:12px 20px;font-size:14px;font-weight:700}
-.gp-actions a:hover,#authBtn:hover{filter:brightness(1.1);border-color:var(--mint)}
-#ssrMainContainer .gp-feature+section{margin-top:20px}
-.gp-guides{gap:9px;flex-wrap:wrap}
-.gp-guides strong{gap:8px;font-size:14px;margin-right:6px}
-.gp-guides a{color:#c5d0dc;background:#141b24;border:1px solid var(--line);border-radius:30px;font-size:13px;font-weight:500}
-.gp-guides a:hover,[data-game-card]:hover{border-color:var(--mint);color:white}
-.gp-trending{font-size:24px;color:white;font-weight:750;letter-spacing:-.6px;gap:10px}
-.gp-trending svg{width:24px;height:24px}
-[data-game-card]{background:var(--panel);border-color:var(--line);border-radius:15px}
-[data-game-card]>div:first-child>div:first-child{aspect-ratio:2.06}
-[data-game-card] [data-gp-year],[data-game-card] [data-gp-platforms]{background:#070d14e0;backdrop-filter:blur(6px);border:0;font-weight:600;padding:3px 7px}
-[data-game-card] [data-card-store-pills]>span{background:transparent;padding:0;border:0;font-size:11px;font-weight:500;margin-right:6px;color:#b4c0ce}
-[data-game-card]:hover h3,[data-card-best-price].text-emerald-400{color:var(--mint)}
-[data-game-card]>div:last-child{border-color:var(--line);padding-top:12px}
-[data-game-card]>div:last-child>span{color:var(--mint);border:1px solid #24554c;background:#12332d;border-radius:9px}
-[data-game-card]:hover>div:last-child>span{background:var(--mint);color:#09251f}
-[data-game-card] [data-card-best-price].text-base{font-size:19px}
-@media(max-width:1100px){
-.gp-feature-copy{max-width:47%;padding:30px}
-.gp-guides{flex-wrap:nowrap;white-space:nowrap;overflow:auto;scrollbar-width:thin;scrollbar-color:#3b4a53 transparent;padding-bottom:5px}
-}
-@media(max-width:760px){
-.gp-brand{font-size:20px;gap:4px}.gp-brand svg{width:28px}
-body>header>div:first-child{gap:9px;padding-block:10px}
-body>header>div:first-child>div{gap:5px}
-#alertsBtn,#regionSelect,#authBtn{height:35px;padding:0 8px;font-size:12px}
-#alertsBtn{width:35px;justify-content:center}
-#alertsBtn span:not(#alertsCount){display:none}
-#alertsCount{position:absolute;top:-5px;right:-5px}
-#regionSelect{max-width:84px}
-#searchInput{height:38px;font-size:16px}
-#dealTabs>*{padding:9px 10px}
-body>main{padding-top:14px!important}
-.gp-feature>img{width:100%;height:70%;object-position:50% 40%}
-.gp-feature:after{background:linear-gradient(0deg,#0d1c21 0%,#0d1c21 32%,#0d1c21ab 51%,transparent 76%)}
-.gp-feature-copy{padding:148px 20px 22px;max-width:none}
-.gp-feature p{display:none}.gp-feature h1{margin:5px 0}
-.gp-kicker{font-size:10px}
-.gp-offer{margin:8px 0 16px;gap:8px}
-.gp-offer strong{font-size:23px}.gp-offer s,.gp-offer span{font-size:12px}
-.gp-actions a{padding:11px 15px;font-size:13px}
-.gp-guides strong{display:none}.gp-guides a{font-size:12px}
-#ssrMainContainer .gp-feature+section{margin-top:13px}
-#ssrMainContainer .gp-feature+section+section{margin-top:15px}
-.gp-trending{font-size:19px;gap:7px}
-.gp-trending+span{font-size:11px}
-}
-@media(max-width:370px){.gp-brand svg{display:none}.gp-brand{font-size:17px}#regionSelect{width:67px}.gp-actions a{padding:10px}.gp-trending{font-size:17px}}
-@media(prefers-reduced-motion:reduce){[data-game-card], [data-game-card] img{transition:none!important;transform:none!important}}
-#dealTabs #libraryTabBtn[aria-pressed=true]{background:#17322f;color:var(--mint)}
-#ssrMainContainer.gp-filtered .gp-feature,#ssrMainContainer.gp-filtered .gp-feature+section{display:none}
-#ssrMainContainer.gp-filtered .gp-feature+section+section{margin-top:0}
-@media(max-width:760px){#regionSelect{width:74px;font-size:12px;padding:0 3px}}
-@media(max-width:370px){#regionSelect{width:62px}}
-@media(min-width:761px) and (max-width:1023px){.gp-feature p{font-size:14px}.gp-feature-copy{max-width:51%}.gp-feature:after{background:linear-gradient(90deg,#0d1c21 22%,#0d1c21ce 42%,transparent 62%)}}
-  ${theme}
-
   </style>
+  <link rel="stylesheet" href="/r24/gamepulse.css" />
   <script>
     window.__GP_PUBLIC_BASE_URL__ = ${JSON.stringify(baseUrl)};
     window.__GP_BACKEND_URL__ = ${JSON.stringify(backendUrl)};
@@ -2846,74 +2747,8 @@ body>main{padding-top:14px!important}
     };
   </script>
 </head>
-<body class="min-h-screen bg-[#070b14] text-slate-100 antialiased selection:bg-indigo-500 selection:text-white">
-  <header class="sticky top-0 z-40 backdrop-blur-xl bg-[#070b14]/90 border-b border-slate-800/80">
-    <div class="max-w-7xl mx-auto px-3 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-      <a href="/" class="gp-brand" aria-label="GamePulse home"><svg aria-hidden="true" viewBox="0 0 40 34" width="40" height="34"><path d="M2 18h8L16 4l7 26 6-12h9" stroke="currentColor" stroke-width="4.6" fill="none" stroke-linejoin="round" stroke-linecap="round"/></svg><span>Game<b>Pulse</b></span></a>
-      <form id="searchForm" ${initialRoutePath==='/epic'?'hidden':''} action="/" method="get" class="order-3 lg:order-2 w-full lg:flex-1 lg:max-w-xl relative">
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 17l5 5M19 10.5a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0"/></svg><input aria-label="Search games or genres"
-          id="searchInput"
-          name="q"
-          type="text"
-          autocomplete="off"
-          placeholder="Search games, genres or platforms…"
-          class="w-full px-4 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700/80 focus:border-indigo-500 text-sm text-white placeholder-slate-400 outline-none"
-        />
-        <kbd aria-hidden="true">/</kbd>
-        <span id="liveSearchStatus" class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-extrabold text-indigo-300">Searching Steam...</span>
-      </form>
-
-      <div class="order-2 lg:order-3 flex items-center gap-2 text-xs font-extrabold">
-        <span id="adminBackendBadge" class="hidden px-2.5 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-extrabold">● Checking Backend...</span>
-        <select id="regionSelect" aria-label="Select country and currency" class="px-2.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-slate-100 text-xs font-bold outline-none cursor-pointer">
-          ${regionOptionsHtml}
-        </select>
-        <button id="alertsBtn" aria-label="Price alerts" type="button" class="relative px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-slate-200 flex items-center gap-1.5">
-          <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 1 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8M10 21h4"/></svg>
-          <span class="hidden sm:inline">Alerts</span>
-          <span id="alertsCount" class="hidden px-1.5 py-0.5 rounded-full bg-indigo-500 text-[10px] text-white font-black">0</span>
-        </button>
-        <button id="authBtn" type="button" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold">Sign in</button>
-      </div>
-    </div>
-
-    <div class="border-t border-slate-800/60 bg-[#070b14]/80">
-      <div class="max-w-7xl mx-auto px-3 sm:px-6 py-2 gp-categories">
-        <button id="tabsPrev" type="button" class="gp-arrow" aria-label="Previous categories" title="Previous categories" aria-controls="dealTabs" disabled><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
-        <nav id="dealTabs" aria-label="Primary categories and deals" class="flex items-center gap-1.5 text-xs font-extrabold no-scrollbar">
-          <a href="/" class="${navClass('/')}">Home</a>
-          <a href="/deals" class="${navClass('/deals')}">All Deals</a>
-          <a href="/steam?country=${region.code}" class="${navClass('/steam','text-sky-300 hover:border-sky-500/60')}">Discover Steam</a>
-          <a href="/epic?country=${region.code}" class="${navClass('/epic','text-violet-300 hover:border-violet-500/60')}">Discover Epic</a>
-          <a href="/steam-deals" class="${navClass('/steam-deals', 'text-sky-300 hover:border-sky-500/60')}">Steam Deals</a>
-          <a href="/epic-games-deals" class="${navClass('/epic-games-deals', 'text-slate-200 hover:border-slate-500/60')}">Epic Deals</a>
-          <a href="/platform/playstation" class="${navClass('/platform/playstation','text-blue-300 hover:border-blue-500/60')}">PlayStation</a>
-          <a href="/ps5-deals" class="${navClass('/ps5-deals', 'text-blue-300 hover:border-blue-500/60')}">PS5 Deals</a>
-          <a href="/platform/xbox" class="${navClass('/platform/xbox', 'text-emerald-300 hover:border-emerald-500/60')}">Xbox</a>
-          <a href="/xbox-deals" class="${navClass('/xbox-deals', 'text-emerald-300 hover:border-emerald-500/60')}">Xbox Deals</a>
-          <a href="/physical-game-deals" class="${navClass('/physical-game-deals', 'text-fuchsia-300 hover:border-fuchsia-500/60')}">Physical Deals</a>
-          <a href="/historical-lows" class="${navClass('/historical-lows', 'text-amber-300 hover:border-amber-500/60')}">★ Historical Lows</a>
-          <a href="/upcoming-games" class="${navClass('/upcoming-games', 'text-violet-300 hover:border-violet-500/60')}">Upcoming</a>
-          <a href="/free-games" class="${navClass('/free-games', 'text-teal-300 hover:border-teal-500/60')}">Free Games</a>
-          <button type="button" id="libraryTabBtn" class="px-3 py-1.5 rounded-xl border border-slate-800 bg-slate-900/80 text-amber-300 hover:border-amber-500/60 whitespace-nowrap">⭐ My Library (<span id="libraryCount">0</span>)</button>
-        </nav>
-        <button id="tabsNext" type="button" class="gp-arrow" aria-label="Next categories" title="Next categories" aria-controls="dealTabs" ><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
-        <button id="gpBrowse" type="button" aria-expanded="false" aria-controls="gpMenu" aria-label="Browse all categories"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2" width="6" height="6" rx="1.4"/><rect x="12" y="2" width="6" height="6" rx="1.4"/><rect x="2" y="12" width="6" height="6" rx="1.4"/><rect x="12" y="12" width="6" height="6" rx="1.4"/></svg>Browse</button>
-        <nav class="gp-nav-menu" aria-label="All game categories" id="gpMenu" hidden></nav>
-        <div id="sortWrap" class="gp-sort" ${initialRoutePath==='/epic'||initialRoutePath==='/steam'||initialRoutePath.startsWith('/steam/')?'hidden':''}>
-          <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"><path d="M4 6h11M4 11h8M4 16h5M18 5v14m-3-3 3 3 3-3"/></svg>
-          <select id="sortSelect" aria-label="Sort games" class="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-bold text-slate-200 outline-none">
-            <option value="featured">Sort: Featured</option>
-            <option value="price_asc">Price: Low to High</option>
-            <option value="price_desc">Price: High to Low</option>
-            <option value="cut_desc">Biggest Discount %</option>
-            <option value="newest">Newest First</option>
-          </select>
-        </div>
-      </div>
-    </div>
-  </header>
-
+<body class="min-h-screen text-slate-100 antialiased ${initialRoutePath==='/'?'gp-home':''}">
+  ${navigation(initialRoutePath,region,regionOptionsHtml,isDiscovery)}
   <main class="max-w-7xl mx-auto px-3 sm:px-6 py-6 space-y-8">
     <section id="liveSearchSection" class="hidden space-y-4">
       <div class="flex items-center justify-between gap-2">
@@ -2994,7 +2829,7 @@ body>main{padding-top:14px!important}
     </footer>
   </main>
 
-  <div id="comparisonModal" class="fixed inset-0 z-50 hidden items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md">
+  <div id="comparisonModal" role="dialog" aria-modal="true" aria-label="Game details and prices" class="fixed inset-0 z-50 hidden items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md">
     <div class="relative w-full max-w-5xl max-h-[92vh] overflow-y-auto rounded-3xl bg-[#0b1120] border border-slate-700/80 shadow-2xl">
       <button id="closeModalBtn" type="button" aria-label="Close popup" class="sticky top-3 float-right mr-3 mt-3 z-20 w-9 h-9 rounded-full bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center font-bold">✕</button>
       <div id="modalBody" class="p-4 sm:p-7 space-y-6"></div>
@@ -3002,12 +2837,12 @@ body>main{padding-top:14px!important}
   </div>
 
   <button type="button" id="gpNotice" aria-live="polite"></button>
-  <div id="alertsModal" class="fixed inset-0 z-50 hidden items-center justify-end bg-black/70 backdrop-blur-sm">
+  <div id="alertsModal" role="dialog" aria-modal="true" aria-label="Price alerts" class="fixed inset-0 z-50 hidden items-center justify-end bg-black/70 backdrop-blur-sm">
     <div class="w-full max-w-md h-full bg-[#0b1120] border-l border-slate-800 p-5 flex flex-col justify-between overflow-y-auto">
       <div class="space-y-4">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
           <h3 class="text-base font-black text-white">🔔 Your Price Drop Alerts</h3>
-          <button id="closeAlertsBtn" type="button" class="text-slate-400 hover:text-white font-bold">✕</button>
+          <button id="closeAlertsBtn" type="button" aria-label="Close" class="text-slate-400 hover:text-white font-bold">✕</button>
         </div>
         <div id="alertsList" class="space-y-3 text-xs"></div>
       </div>
@@ -3015,11 +2850,11 @@ body>main{padding-top:14px!important}
     </div>
   </div>
 
-  <div id="authModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+  <div id="authModal" role="dialog" aria-modal="true" aria-label="Sign in" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
     <div class="w-full max-w-sm rounded-3xl bg-[#0b1120] border border-slate-700 p-6 space-y-4">
       <div class="flex items-center justify-between">
         <h3 class="text-lg font-black text-white">Sign in to GamePulse</h3>
-        <button id="closeAuthBtn" type="button" class="text-slate-400 hover:text-white font-bold">✕</button>
+        <button id="closeAuthBtn" type="button" aria-label="Close" class="text-slate-400 hover:text-white font-bold">✕</button>
       </div>
       <p class="text-xs text-slate-400">Save your game library, track price drop alerts, and post community reviews.</p>
       <form id="authForm" class="space-y-3">
@@ -3048,7 +2883,7 @@ body>main{padding-top:14px!important}
       var VERIFIED_SLUG_IDS = boot.verifiedSlugProductIds || {};
       var BLOCKED_ADDON_IDS = new Set(boot.blockedXboxAddonIds || []);
       var BLOCKED_RETAILERS = boot.blockedPhysicalRetailers || [];
-      var BUILD_VER = boot.buildVersion || 'r23';
+      var BUILD_VER = boot.buildVersion || 'r24';
       var BACKEND_URL = stripTrailingSlashes(window.__GP_BACKEND_URL__ || '');
       var HAS_LIVE_BACKEND = Boolean(BACKEND_URL && BACKEND_URL.indexOf('localhost') === -1 && BACKEND_URL.indexOf('127.0.0.1') === -1);
 
@@ -3184,21 +3019,9 @@ body>main{padding-top:14px!important}
         return REGIONS_MAP[state.regionCode] || REGIONS_MAP.IN;
       }
 
+      var moneyFormats=new Map(), displayMoney=${displayMoney.toString()};
       function formatMoney(amount, reg) {
-        reg = reg || getRegion();
-        if (amount === null || amount === undefined || isNaN(Number(amount))) return 'Price unavailable';
-        var val = Number(amount);
-        if (val <= 0) return 'FREE';
-        try {
-          return new Intl.NumberFormat(reg.locale, {
-            style: 'currency',
-            currency: reg.currency,
-            minimumFractionDigits: reg.code==='IN'&&!Number.isInteger(val)?2:reg.decimals,
-            maximumFractionDigits: reg.code==='IN'?2:reg.decimals
-          }).format(val);
-        } catch (e) {
-          return reg.symbol + val.toFixed(reg.decimals);
-        }
+        return displayMoney(amount,reg||getRegion(),moneyFormats);
       }
 
       function validateClientOffer(offer, game, currency) {
@@ -3379,14 +3202,7 @@ body>main{padding-top:14px!important}
         if(!gridHost)return;
         if(reset)gridLimit=24;
         var reg=getRegion(),list=gameList(),filtered=!!gridQuery||state.showingLibrary||filterActive();
-        var heading=document.querySelector('.gp-trending');
-        if(heading){
-          document.getElementById('ssrMainContainer').classList.toggle('gp-filtered',!!gridQuery||state.showingLibrary);
-          heading.lastChild.textContent=state.showingLibrary?'My library':gridQuery?'Search results':
-            collectionFilter?.value==='added'?'Just added':collectionFilter?.value==='picks'?'Deal picks':filtered?'Matching games':'Trending games';
-          heading.nextElementSibling.textContent=filtered?list.length+(list.length===1?' game':' games'):boot.gridIds.length.toLocaleString('en-US')+' games tracked';
-          if(dom.libraryTabBtn)dom.libraryTabBtn.setAttribute('aria-pressed',String(state.showingLibrary));
-        }
+        syncTools(list,filtered);
         var frag=document.createDocumentFragment();
         var wanted=list.slice(0,gridLimit),reuse=gridHost.children.length===wanted.length&&wanted.every(function(g,i){return gridHost.children[i]===gridNodes.get(g.id)});
         wanted.forEach(function(g){
@@ -3398,7 +3214,9 @@ body>main{padding-top:14px!important}
             var image=card.querySelector('img');
             image.setAttribute('data-appid',g.steamAppId||'');
             image.setAttribute('data-title',g.title);
-            image.alt=g.title+' price comparison';
+            image.alt=card.classList.contains('gp-tile')?'':g.title+' price comparison';
+            image.removeAttribute('data-fb-step');
+            image.onerror=window.__gpImgFallback.bind(null,image);
             image.loading='lazy';image.removeAttribute('fetchpriority');
             image.src=g.artworkUrl;
             card.querySelector('[data-gp-year]').textContent=g.year;
@@ -3409,7 +3227,7 @@ body>main{padding-top:14px!important}
             card.querySelector('[data-gp-platforms]').textContent=labels.join(' • ');
             gridNodes.set(g.id,card);
           }
-          card.href='/games/'+g.slug+'?country='+reg.code;
+          (card.querySelector('[data-card-link]')||card).href='/games/'+g.slug+'?country='+reg.code;
           if(!reuse)frag.appendChild(card);
         });
         if(!reuse)gridHost.replaceChildren(frag);
@@ -3426,20 +3244,6 @@ body>main{padding-top:14px!important}
         more.addEventListener('click',function(){gridLimit+=24;redraw(false);});
       }
 
-      function updateFeaturePrice() {
-        var reg = getRegion();
-        var panel=document.querySelector('[data-pick]');
-        if(panel){
-          var item=bySlug.get(panel.dataset.pick);
-          if(item){
-            var offer=computeOffers(item).best;
-            panel.querySelector('strong').textContent=offer.verified?formatMoney(offer.price,reg):'Check prices';
-            panel.querySelector('s').textContent=offer.verified&&offer.cut>0&&offer.regular?formatMoney(offer.regular,reg):'';
-            panel.querySelector('b').textContent=offer.verified&&offer.cut>0?'-'+offer.cut+'%':'';
-            panel.querySelector('span').textContent=offer.verified?offer.store:'';
-          }
-        }
-      }
       function updateVisibleCardsForRegion(){
         var reg=getRegion();
         updateFeaturePrice();
@@ -3455,6 +3259,13 @@ body>main{padding-top:14px!important}
           var isXboxPage = boot.initialRoutePath==='/platform/xbox' || boot.initialRoutePath==='/xbox-deals';
           var focus=storeFocusKey();
           if(focus)m.best=m.digital.find(function(o){return o.id===focus;})||{verified:false};
+          var mark=card.querySelector('[data-card-mark]');
+          if(mark){
+            var key=m.best.verified?m.best.id:'';
+            if(mark.dataset.store!==key){mark.innerHTML=key?gpIcon(key,21):'';mark.dataset.store=key}
+            card.querySelector('[data-card-link]').href='/games/'+game.slug+'?country='+reg.code;
+            syncBookmark(card.querySelector('[data-bookmark]'),game);
+          }
           var bestEl = card.querySelector('[data-card-best-price]');
           var bestStoreEl = card.querySelector('[data-card-best-store]');
           var pillsEl = card.querySelector('[data-card-store-pills]');
@@ -3464,7 +3275,7 @@ body>main{padding-top:14px!important}
           var checked=card.querySelector('[data-checked-at]');
           if(checked)checked.textContent=m.best.verified&&m.best.verifiedAt?'Checked '+formatVerifiedTime(m.best.verifiedAt):'';
           if (bestEl) {
-            bestEl.textContent = m.best.verified ? formatMoney(m.best.price, reg) : 'Price unavailable';
+            bestEl.textContent = m.best.verified ? formatMoney(m.best.price, reg) : mark?'Check stores':'Price unavailable';
             bestEl.className = m.best.verified ? 'text-base font-black text-emerald-400' : 'text-xs font-bold text-slate-400';
           }
           if (bestStoreEl) bestStoreEl.textContent = focus&&!isXboxPage ? (m.best.store||'Store') : isXboxPage ? (m.best.priceType==='preorder'?'Xbox Store (pre-order)':'Xbox Store') : m.best.verified ? (m.digital.some(o=>o.alternative)?'Best standalone (':'Best (') + m.best.store + ')' : 'Status';
@@ -3536,7 +3347,25 @@ body>main{padding-top:14px!important}
           .map(function(x) { return x.other; });
       }
 
-      var charts=Object.create(null);
+      var charts=Object.create(null), modalIntent='', returnFocus=null;
+      var pageTitle=document.title, returnPath=window.location.pathname+window.location.search+window.location.hash;
+      function historyHtml(game,reg){
+        var key=game.id+':'+reg.code;
+        if(charts[key])return charts[key];
+        if(modalIntent!=='history')return '';
+        return key in charts?'No price changes recorded yet in '+esc(reg.currency)+'.':'Loading price history…';
+      }
+      function showHistory(game,reg,failed){
+        var box=document.getElementById('modalHistory');
+        if(!box||state.activeGame!==game||state.regionCode!==reg.code)return;
+        if(!failed)box.innerHTML=historyHtml(game,reg);
+        else if(!box.innerHTML||box.textContent==='Loading price history…')box.textContent='Price history could not load. Try again in a moment.';
+        if(modalIntent==='history'){
+          var chart=box.querySelector('details');
+          if(chart)chart.open=true;
+          if(document.activeElement===box)box.scrollIntoView({block:'center'});
+        }
+      }
       function renderModalBody(game) {
         if (!game || !dom.modalBody) return;
         var reg = getRegion();
@@ -3679,7 +3508,7 @@ body>main{padding-top:14px!important}
             '<h3 class="text-xs font-black uppercase tracking-wider text-slate-300">Official Digital Store Comparison (' + esc(reg.flag + ' ' + reg.currency) + ')</h3>' +
             '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">' + digitalHtml + '</div>' +
           '</div>' +
-          (charts[game.id+':'+reg.code]||'') +
+          '<div id="modalHistory" aria-label="Price history" role="region" tabindex="-1" aria-live="polite">'+historyHtml(game,reg)+'</div>' +
           (game.steamAppId ? '<a class="inline-flex text-sky-300 font-bold text-sm py-2" href="/steam/'+encodeURIComponent(game.steamAppId)+'?country='+reg.code+'">Steam screenshots and PC requirements →</a>' : '') +
           physicalHtml +
           similarHtml +
@@ -3688,12 +3517,7 @@ body>main{padding-top:14px!important}
         var saveBtn = document.getElementById('modalSaveLibBtn');
         if (saveBtn) {
           saveBtn.addEventListener('click', function() {
-            var idx = state.library.indexOf(game.id);
-            if (idx === -1) state.library.push(game.id);
-            else state.library.splice(idx, 1);
-            safeStoreSet('gp_library_v8', JSON.stringify(state.library));
-            if(gridHost&&state.showingLibrary)redraw(false);
-            updateCounters();
+            toggleSaved(game);
             renderModalBody(game);
           });
         }
@@ -3712,7 +3536,7 @@ body>main{padding-top:14px!important}
             state.alerts.unshift({id:'al-'+Date.now(),gameId:game.id,slug:game.slug,title:game.title,target:val,country:reg.code,currency:reg.currency,symbol:reg.symbol});
             try{window.localStorage.setItem('gp_alerts_v8',JSON.stringify(state.alerts))}
             catch{state.alerts=previous;alertBtn.textContent='Storage blocked';return}
-            updateCounters();syncAlerts();renderAlertsList();
+            updateCounters();syncAlerts();renderAlertsList();updateFeaturePrice();
             alertBtn.textContent='✓ Saved';
             setTimeout(function(){alertBtn.textContent='Update alert'},1500);
           });
@@ -3770,13 +3594,16 @@ body>main{padding-top:14px!important}
         fetch('/edge-api/detail?country='+reg.code+'&slug='+encodeURIComponent(game.slug))
           .then(function(r){return r.ok?r.json():null;})
           .then(function(data){
-            if(!data || data.country!==reg.code || data.id!==game.id)return;
+            if(!data || data.country!==reg.code || data.id!==game.id){showHistory(game,reg,true);return}
             applyOffers(game,reg,data.offers);
             charts[game.id+':'+reg.code]=data.chart;
             if(state.regionCode!==reg.code)return;
-            if(state.activeGame===game && !dom.modal.classList.contains('hidden')&&!dom.modal.contains(document.activeElement))renderModalBody(game);
+            if(state.activeGame===game && !dom.modal.classList.contains('hidden')){
+              if(!dom.modalBody.contains(document.activeElement))renderModalBody(game);
+              else showHistory(game,reg,false);
+            }
             updateVisibleCardsForRegion();
-          }).catch(function(){});
+          }).catch(function(){showHistory(game,reg,true)});
       }
       // Re-evaluate discounts on open catalogue pages without polling stores.
       if(gridHost)setInterval(function(){
@@ -3832,13 +3659,18 @@ body>main{padding-top:14px!important}
             CATALOG_LIST.forEach(function(g){if(data.offers[g.id])applyOffers(g,reg,data.offers[g.id]);});
             if(state.regionCode===reg.code){
               if(gridHost)redraw(false);else updateVisibleCardsForRegion();
-              if(state.activeGame&&data.offers[state.activeGame.id]&&!dom.modal.classList.contains('hidden')&&!dom.modal.contains(document.activeElement))renderModalBody(state.activeGame);
+              if(state.activeGame&&data.offers[state.activeGame.id]&&!dom.modal.classList.contains('hidden')&&!dom.modalBody.contains(document.activeElement))renderModalBody(state.activeGame);
             }
           }).then(retry,retry);
       }
 
-      function openGamePopup(game, push) {
+      function openGamePopup(game, push, intent) {
         if (!game) return;
+        if (!state.activeGame) {
+          returnFocus=document.activeElement;
+          if(push)returnPath=window.location.pathname+window.location.search+window.location.hash;
+        }
+        modalIntent=intent||'';
         state.activeGame = game;
         if (push && game.slug && bySlug.has(game.slug)) {
           var target = '/games/' + game.slug;
@@ -3850,6 +3682,16 @@ body>main{padding-top:14px!important}
         renderModalBody(game);
         dom.modal.classList.remove('hidden');
         dom.modal.classList.add('flex');
+        dom.modalBody.parentElement.scrollTop=0;
+        var field=document.getElementById('modalAlertTarget');
+        if(intent==='alert'&&field){
+          field.focus({preventScroll:true});field.select();
+          field.scrollIntoView({block:'center'});
+        }else if(intent==='history'){
+          var box=document.getElementById('modalHistory');
+          box.focus({preventScroll:true});
+          showHistory(game,getRegion(),false);
+        }else dom.closeModalBtn.focus({preventScroll:true});
         fetchLiveGameDetails(game);
       }
 
@@ -3857,20 +3699,28 @@ body>main{padding-top:14px!important}
         dom.modal.classList.add('hidden');
         dom.modal.classList.remove('flex');
         state.activeGame = null;
+        modalIntent='';
+        document.title=pageTitle;
         if (!skipHistory && window.location.pathname.indexOf('/games/') === 0 && !document.getElementById('ssr-game-article')) {
-          window.history.pushState({}, '', boot.initialRoutePath || '/');
+          window.history.pushState({}, '', returnPath);
         }
+        if(returnFocus?.isConnected)returnFocus.focus({preventScroll:true});
+        returnFocus=null;
       }
 
       function updateCounters() {
-        if (dom.libraryCount) dom.libraryCount.textContent = String(state.library.length);
+        if (dom.libraryCount) {
+          dom.libraryCount.textContent=String(state.library.length);
+          dom.libraryCount.hidden=!state.library.length;
+        }
         if (dom.alertsCount) {
           dom.alertsCount.textContent = String(state.alerts.length);
           if (state.alerts.length > 0) dom.alertsCount.classList.remove('hidden');
           else dom.alertsCount.classList.add('hidden');
         }
         if (dom.authBtn) {
-          dom.authBtn.textContent = state.user ? '👤 ' + state.user.name : 'Sign in';
+          dom.authBtn.textContent=state.user ? state.user.name : 'Sign in';
+          document.querySelector('[data-account] span').textContent=dom.authBtn.textContent;
         }
       }
 
@@ -3959,26 +3809,17 @@ body>main{padding-top:14px!important}
       var params = new URLSearchParams(window.location.search);
 
       if (dom.regionSelect) {
-        if(window.matchMedia){
-          var compactRegion=window.matchMedia('(max-width:760px)');
-          function labelRegions(){
-            Array.from(dom.regionSelect.options).forEach(function(option){
-              var r=REGIONS_MAP[option.value];
-              if(r)option.textContent=r.flag+' '+r.code+(compactRegion.matches?'':' ('+r.currency+')');
-            });
-          }
-          labelRegions();
-          if(compactRegion.addEventListener)compactRegion.addEventListener('change',labelRegions);
-        }
+        updateRegionLinks();
         dom.regionSelect.value = state.regionCode;
         dom.regionSelect.addEventListener('change', function(e) {
           state.regionCode = e.target.value;
+          updateRegionLinks();
           if(boot.initialRoutePath==='/epic'||boot.initialRoutePath==='/steam'||boot.initialRoutePath.indexOf('/steam/')===0 || boot.initialRoutePath.indexOf('/games/')===0){
             safeStoreSet('gp_region_v8',state.regionCode);
             var next=new URL(window.location.href);next.searchParams.set('country',state.regionCode);
             window.location.assign(next.href);return;
           }
-          if (['/platform/xbox','/platform/ps5','/platform/playstation','/xbox-deals','/ps5-deals'].includes(boot.initialRoutePath)) {
+          if (boot.regionalListing || ['/platform/xbox','/platform/ps5','/platform/playstation'].includes(boot.initialRoutePath)) {
             safeStoreSet('gp_region_v8',state.regionCode);
             window.location.assign(boot.initialRoutePath+'?country='+encodeURIComponent(state.regionCode));
             return;
@@ -4040,8 +3881,7 @@ body>main{padding-top:14px!important}
             window.location.assign('/?library=1&country='+getRegion().code);return;
           }
           state.showingLibrary = !state.showingLibrary;
-          dom.libraryTabBtn.classList.toggle('bg-amber-500/20', state.showingLibrary);
-          dom.libraryTabBtn.classList.toggle('border-amber-400', state.showingLibrary);
+          window.scrollTo(0,0);
           filterCardsBySearch(dom.searchInput ? dom.searchInput.value : '');
         });
       }
@@ -4060,20 +3900,19 @@ body>main{padding-top:14px!important}
           renderAlertsList();
           dom.alertsModal.classList.remove('hidden');
           dom.alertsModal.classList.add('flex');
+          dom.closeAlertsBtn.focus();
         });
       }
       if (dom.closeAlertsBtn) {
         dom.closeAlertsBtn.addEventListener('click', function() {
           dom.alertsModal.classList.add('hidden');
           dom.alertsModal.classList.remove('flex');
+          dom.alertsBtn.focus({preventScroll:true});
         });
       }
       if (dom.alertsModal) {
         dom.alertsModal.addEventListener('click', function(e) {
-          if (e.target === dom.alertsModal) {
-            dom.alertsModal.classList.add('hidden');
-            dom.alertsModal.classList.remove('flex');
-          }
+          if (e.target === dom.alertsModal) dom.closeAlertsBtn.click();
         });
       }
 
@@ -4081,12 +3920,17 @@ body>main{padding-top:14px!important}
         dom.authBtn.addEventListener('click', function() {
           dom.authModal.classList.remove('hidden');
           dom.authModal.classList.add('flex');
+          document.getElementById('authNameInput').focus();
         });
       }
       if (dom.closeAuthBtn) {
         dom.closeAuthBtn.addEventListener('click', function() {
           dom.authModal.classList.add('hidden');
           dom.authModal.classList.remove('flex');
+          (dom.authBtn.offsetWidth?dom.authBtn:document.getElementById('gpBrowse')).focus({preventScroll:true});
+        });
+        dom.authModal.addEventListener('click',function(e){
+          if(e.target===dom.authModal)dom.closeAuthBtn.click();
         });
       }
       if (dom.authForm) {
@@ -4098,8 +3942,7 @@ body>main{padding-top:14px!important}
           state.user = { name: name, email: email };
           safeStoreSet('gp_user_v8', JSON.stringify(state.user));
           updateCounters();
-          dom.authModal.classList.add('hidden');
-          dom.authModal.classList.remove('flex');
+          dom.closeAuthBtn.click();
         });
       }
 
@@ -4109,7 +3952,7 @@ body>main{padding-top:14px!important}
           var aid = delAlert.getAttribute('data-del-alert');
           state.alerts = state.alerts.filter(function(a) { return a.id !== aid; });
           safeStoreSet('gp_alerts_v8', JSON.stringify(state.alerts));
-          updateCounters();syncAlerts();
+          updateCounters();syncAlerts();updateFeaturePrice();
           renderAlertsList();
           return;
         }
@@ -4126,12 +3969,12 @@ body>main{padding-top:14px!important}
         if (!link) return;
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
         var href = link.getAttribute('href') || '';
-        if (href.indexOf('/games/') === 0 && (href.indexOf('?')===-1 || link.hasAttribute('data-game-card'))) {
+        if (href.indexOf('/games/') === 0 && (href.indexOf('?')===-1 || link.matches('[data-game-card],[data-card-link],[data-spotlight-link]'))) {
           var slug = decodeURIComponent(href.slice(7).split('?')[0].split('/')[0]).toLowerCase();
           var g = bySlug.get(slug);
           if (g) {
             e.preventDefault();
-            openGamePopup(g, true);
+            openGamePopup(g, true, link.hasAttribute('data-feature-history')?'history':'');
           }
         }
       });
@@ -4148,8 +3991,20 @@ body>main{padding-top:14px!important}
       });
 
       document.addEventListener('keydown', function(e) {
-        if (e.key === 'Escape' && dom.modal && !dom.modal.classList.contains('hidden')) {
-          closeGamePopup(false);
+        var dialog=[dom.authModal,dom.alertsModal,dom.modal].find(function(el){return el&&!el.classList.contains('hidden')});
+        if(!dialog)return;
+        if(e.key==='Escape'){
+          e.preventDefault();
+          if(dialog===dom.authModal)dom.closeAuthBtn.click();
+          else if(dialog===dom.alertsModal)dom.closeAlertsBtn.click();
+          else closeGamePopup(false);
+        }
+        if(e.key==='Tab'){
+          var controls=Array.from(dialog.querySelectorAll('button:not([disabled]),input,a[href],summary,select,textarea')).filter(function(el){return el.offsetWidth});
+          var first=controls[0],last=controls.at(-1),active=document.activeElement;
+          if(!dialog.contains(active)||(e.shiftKey?active===first:active===last)){
+            e.preventDefault();(e.shiftKey?last:first)?.focus();
+          }
         }
       });
 
@@ -4167,62 +4022,7 @@ body>main{padding-top:14px!important}
       updateCounters();
       updateVisibleCardsForRegion();
       hydrateUnifiedCatalog();
-      function initDealTabs(){
-        var rail=document.getElementById('dealTabs');
-        if(!rail || !rail.children || !rail.scrollTo)return;
-        var prev=document.getElementById('tabsPrev'), next=document.getElementById('tabsNext');
-        var active=Array.from(rail.children).find(function(el){
-          return el.tagName==='A' && el.pathname===boot.initialRoutePath;
-        });
-        if(boot.initialRoutePath==='/' && params.get('library')==='1')active=dom.libraryTabBtn;
-        function sync(){
-          var end=rail.scrollWidth-rail.clientWidth;
-          prev.hidden=next.hidden=end<=1;
-          prev.disabled=rail.scrollLeft<=1;
-          next.disabled=rail.scrollLeft>=end-1;
-        }
-        function move(dir){
-          var box=rail.getBoundingClientRect();
-          var visible=Array.from(rail.children).filter(function(el){return el.offsetWidth>0;});
-          var target=(dir>0?visible:visible.reverse()).find(function(el){
-            var r=el.getBoundingClientRect();
-            return dir>0?r.right>box.right+1:r.left<box.left-1;
-          });
-          if(!target){rail.scrollLeft=dir>0?rail.scrollWidth:0;sync();return;}
-          var r=target.getBoundingClientRect();
-          var delta=dir>0?r.left-box.left-2:r.right-box.right+2;
-          if(dir*delta<12)delta=dir*Math.max(48,rail.clientWidth-20);
-          rail.scrollTo({left:rail.scrollLeft+delta,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
-        }
-        prev.addEventListener('click',function(){move(-1);});
-        next.addEventListener('click',function(){move(1);});
-        rail.addEventListener('scroll',sync,{passive:true});
-        rail.addEventListener('keydown',function(e){
-          if(e.altKey || e.ctrlKey || e.metaKey)return;
-          var items=Array.from(rail.children).filter(function(el){return el.offsetWidth>0;});
-          var pos=items.indexOf(e.target);
-          if(pos<0)return;
-          if(e.key==='ArrowLeft')pos--;else if(e.key==='ArrowRight')pos++;
-          else if(e.key==='Home')pos=0;else if(e.key==='End')pos=items.length-1;else return;
-          e.preventDefault();
-          var el=items[Math.max(0,Math.min(pos,items.length-1))];
-          el.focus({preventScroll:true});el.scrollIntoView({block:'nearest',inline:'nearest'});
-        });
-        function layout(){
-          if(active)rail.scrollLeft=active.offsetLeft-rail.offsetLeft-(rail.clientWidth-active.offsetWidth)/2;
-          sync();
-        }
-        if(active)active.setAttribute('aria-current','page');
-        if(window.ResizeObserver){
-          var observer=new ResizeObserver(sync);
-          observer.observe(rail);
-          Array.from(rail.children).forEach(function(el){observer.observe(el);});
-        }
-        window.addEventListener('resize',sync);
-        requestAnimationFrame(layout);
-        if(document.fonts)document.fonts.ready.then(layout);
-      }
-      initDealTabs();
+      if(gridHost&&params.get('view')==='all')redraw(true);
       if(boot.initialRoutePath==='/' && params.get('library')==='1' && dom.libraryTabBtn)dom.libraryTabBtn.click();
       var initialQ = params.get('q');
       if (initialQ && dom.searchInput) {
@@ -4241,6 +4041,7 @@ function renderGameCardHtml(game, region, idx = 0, options = {}) {
   const storeFocus = options.storeFocus || null;
   const imgUrl = game.artworkOverride || getGameArtworkUrl(game);
   const platforms = getGamePlatformLabels(game).join(' • ');
+  if(options.home)return homeCard(game,offers,region,imgUrl,platforms,idx,formatMoney,escapeHtml,formatVerifiedTimestamp);
   const searchHay = `${game.title} ${game.xboxTitle || ''} ${(game.stores||[]).join(' ')} ${(game.tags || []).join(' ')} ${game.year}`.toLowerCase();
 
   let checkedAt=offers.bestOffer.verifiedAt;
@@ -4366,10 +4167,13 @@ function renderProgrammaticPageHtml(evalResult, baseUrl, backendUrl) {
     { path: '/best-multiplayer-deals', label: '👥 Multiplayer' },
   ];
 
+  // Keep the complete ranked list for search and sorting without building hundreds
+  // of cards up front. Retailer listings and external giveaways use distinct data.
+  const paged = count > 24 && pageDef.storeFocus !== 'physical' && !pageDef.usesFreeFeed;
   const mainGridHtml =
     count > 0
       ? `<section data-games-grid="1" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        ${items
+        ${(paged ? items.slice(0,24) : items)
           .map((x, i) =>
             renderGameCardHtml(x.game, region, i, {
               offers: x.offers,
@@ -4377,7 +4181,10 @@ function renderProgrammaticPageHtml(evalResult, baseUrl, backendUrl) {
             })
           )
           .join('')}
-      </section>`
+      </section>
+      ${paged ? moreButton(count) + '<noscript><ul>' + items.slice(24).map(({game}) =>
+        '<li><a href="/games/'+escapeHtml(game.slug)+'?country='+region.code+'">'+escapeHtml(game.title)+'</a></li>'
+      ).join('') + '</ul></noscript>' : ''}`
       : `<section class="rounded-3xl bg-slate-900/80 border border-slate-800 p-8 text-center space-y-4">
         <div class="inline-block px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/40 text-xs font-extrabold text-indigo-300">Live Verified Price Monitor</div>
         <h2 class="text-xl font-black text-white">No Verified Active Discounts Available Right Now</h2>
@@ -4461,6 +4268,7 @@ function renderProgrammaticPageHtml(evalResult, baseUrl, backendUrl) {
   `;
 
   return renderPageShell({
+    gridIds: paged ? items.map(x=>x.game.id) : null,
     title,
     description,
     canonical,
@@ -5299,55 +5107,22 @@ export default {
           ],
         };
 
-        const spotlight = CATALOG[1];
+        const spotlight = GAMES_BY_SLUG.get(firstFeature);
         const spotlightOffers = buildSsrGameOffers(spotlight, region, liveMap[spotlight.id] || {});
-        const pick=spotlightOffers.bestOffer;
+        const games = homeOrder(CATALOG);
         const ssrMainHtml = `
-          <section class="gp-feature" aria-label="Featured game">
-            <img src="https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${spotlight.steamAppId}/library_hero.jpg" alt="" fetchpriority="high" width="1920" height="620" onerror="this.style.display='none'"/>
-            ${showcase(GAMES_BY_SLUG)}
-            <div class="gp-feature-copy">
-              <div class="gp-kicker"><i></i> Featured game</div>
-              <h1>${escapeHtml(spotlight.title)}</h1>
-              <p>${escapeHtml(spotlight.heroBlurb || homeDesc)}</p>
-              <div class="gp-offer" data-pick="${escapeHtml(spotlight.slug)}">
-                <strong>${pick.verified?formatMoney(pick.price,region):'Check prices'}</strong>
-                <s>${pick.verified&&pick.cut>0&&pick.regular?formatMoney(pick.regular,region):''}</s>
-                <b>${pick.verified&&pick.cut>0?'-'+pick.cut+'%':''}</b>
-                <span>${pick.verified?escapeHtml(pick.store):''}</span>
-              </div>
-              <div class="gp-actions"><a href="/games/${escapeHtml(spotlight.slug)}">Compare prices <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="/deals">All deals</a></div>
+          ${showcase(GAMES_BY_SLUG,spotlightOffers,region,formatMoney,escapeHtml)}
+          <section class="gp-shell gp-catalogue" aria-label="Game catalogue">
+            ${catalogueTools(games.length,region)}
+            <div data-games-grid="1" class="gp-grid">
+              ${games.slice(0,24).map((g, i) => renderGameCardHtml(g, region, i, {home:true, offers:buildSsrGameOffers(g, region, liveMap[g.id] || {})})).join('')}
             </div>
-          </section>
-
-          <section aria-label="Curated Deal and Budget Guides" class="space-y-3">
-            <div class="gp-guides"><strong><svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h9l10 10-9 9L3 12zM8 8h.1"/></svg>Quick picks</strong>
-              <a href="/games-under-500-india" class="px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 hover:border-indigo-500/60 text-xs font-extrabold text-slate-200 transition">Under ₹500</a>
-              <a href="/games-under-1000-india" class="px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 hover:border-indigo-500/60 text-xs font-extrabold text-slate-200 transition">Under ₹1,000</a>
-              <a href="/games-under-10-usd" class="px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 hover:border-indigo-500/60 text-xs font-extrabold text-slate-200 transition">Under $10</a>
-              <a href="/games-under-20-usd" class="px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 hover:border-indigo-500/60 text-xs font-extrabold text-slate-200 transition">Under $20</a>
-              <a href="/historical-lows" class="px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-amber-500/30 hover:border-amber-400 text-xs font-extrabold text-amber-200 transition">Historical Lows</a>
-              <a href="/best-rpg-deals" class="px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 hover:border-indigo-500/60 text-xs font-extrabold text-slate-200 transition">Best RPG Deals</a>
-              <a href="/best-open-world-deals" class="px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 hover:border-indigo-500/60 text-xs font-extrabold text-slate-200 transition">Open World Deals</a>
-              <a href="/best-multiplayer-deals" class="px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 hover:border-indigo-500/60 text-xs font-extrabold text-slate-200 transition">Multiplayer Deals</a>
-            </div>
-          </section>
-
-          <section class="space-y-4">
-            <div class="flex items-center justify-between">
-              <h2 class="gp-trending"><svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 18l8-8 4 4 8-9m-7 0h7v7"/></svg>Trending games</h2>
-              <span class="text-xs font-bold text-slate-400" aria-live="polite">${CATALOG.length.toLocaleString("en-US")} games tracked</span>
-            </div>
-            ${filters}
-            <div data-games-grid="1" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              ${CATALOG.slice(0,24).map((g, i) => renderGameCardHtml(g, region, i, { offers: buildSsrGameOffers(g, region, liveMap[g.id] || {}) })).join('')}
-            </div>
-            ${moreButton(CATALOG.length)}
+            ${moreButton(games.length)}
           </section>
         `;
 
         const html = renderPageShell({
-          gridIds:CATALOG.map(g=>g.id),
+          gridIds:games.map(g=>g.id),
           title: homeTitle,
           description: homeDesc,
           canonical,

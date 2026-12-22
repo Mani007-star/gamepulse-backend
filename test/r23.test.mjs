@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import worker from '../worker/worker.mjs';
 import { collection } from '../worker/collection.mjs';
@@ -42,13 +43,14 @@ test('the 400 additions have unique Steam IDs and stable game routes, without pr
     assert.deepEqual(row.stores,['steam']);
   }
   const slides=JSON.parse(html.match(/id="gpSlides">(.*?)<\/script>/s)[1]);
-  assert.equal(slides.length,4);
+  assert.equal(slides.length,6);
   for(const slide of slides){
     assert.ok(slugs.has(slide.slug));
-    assert.ok(slide.cover.includes('/'+slugs.get(slide.slug).steamAppId+'/'));
+    assert.equal(slide.backdrop,'/r24/art/'+slide.slug+'.webp');
   }
   assert.equal((html.match(/data-game-card="1"/g)||[]).length,24);
-  assert.match(html,/prefers-reduced-motion:reduce/);
+  assert.ok(html.includes('href="/r24/gamepulse.css"'));
+  assert.match(readFileSync(new URL('../public/r24/gamepulse.css',import.meta.url),'utf8'),/prefers-reduced-motion:reduce/);
   assert.equal((await get('/games/'+game.slug)).status,200);
 });
 
