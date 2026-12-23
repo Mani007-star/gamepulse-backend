@@ -56,8 +56,11 @@ export function regionalMatches(rows, currency, now = Date.now()) {
   // Prefer a current offer to a stale one, then a verified Epic store ID.
   const score = o => (now - Date.parse(o.verifiedAt) < 900000 ? 3 : 0) + (priority[o.matchedBy] || 0);
   for (const row of rows || []) {
-    const checked = Date.parse(row.verifiedAt);
-    if (!row.steamId || row.price?.currency !== currency ||
+    const checked = Date.parse(row?.verifiedAt);
+    if (!row?.steamId || row.price?.currency !== currency ||
+        !Number.isFinite(row.price.amount) || row.price.amount<0 ||
+        (row.regular!=null && (!Number.isFinite(row.regular)||row.regular<row.price.amount)) ||
+        (row.end!=null && !Number.isFinite(row.end)) ||
         !Number.isFinite(checked) || checked > now + 300000 || now - checked >= 21600000 ||
         (row.end && row.end <= now)) continue;
     const key = String(row.steamId);
@@ -66,4 +69,21 @@ export function regionalMatches(rows, currency, now = Date.now()) {
         (score(row) === score(old) && checked > Date.parse(old.verifiedAt))) selected.set(key, row);
   }
   return selected;
+}
+
+// A shop response may include a voucher, a different currency, or an expired
+// promotion alongside the public price. Never infer a free game from a missing price.
+export function publicEpicDeal(row, currency, now = Date.now()) {
+  if (!Array.isArray(row?.deals) || !currency) return;
+  const eligible = row.deals.filter(d => {
+    if (Number(d?.shop?.id) !== 16 || d.voucher || d.price?.currency !== currency) return false;
+    const amount=d.price.amount, regular=d.regular?.amount;
+    if (!Number.isFinite(amount) || amount < 0 || (d.expiry && !(Date.parse(d.expiry)>now))) return false;
+    if (d.regular && (d.regular.currency!==currency || !Number.isFinite(regular) || regular<amount)) return false;
+    if (amount>0) return true;
+    return regular===0 && !d.expiry && !d.cut ||
+      regular>0 && d.cut===100 && Date.parse(d.expiry)>now;
+  });
+  // An ambiguous offer must not replace a known price.
+  if (eligible.length===1) return eligible[0];
 }

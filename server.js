@@ -1,4 +1,4 @@
-import { addEpicMatches, exactGame, lookupTitles, regionalMatches } from './epic-backup.mjs';
+import { addEpicMatches, exactGame, lookupTitles, regionalMatches, publicEpicDeal } from './epic-backup.mjs';
 import { epicListings as reviewedEpicListings, requiresEpicPurchaseCheck, epicReviewReason, indiaEpicEdition, indiaProducts } from './epic-listings.mjs';
 import { steamCorrections, browseURL, steamPrice, steamAlternative, steamRestriction } from './steam-pricing.mjs';
 import { createStoreCache, titleKey } from './epic-pricing.mjs';
@@ -6,7 +6,7 @@ import { collection } from './worker/collection.mjs';
 import { additions } from './worker/catalogue.mjs';
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
- * Build: r18-stores-r24
+ * Build: r18-stores-r25
  * ----------------------------------------------------------------
  * Features:
  *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Concept ID & Regional Product IDs)
@@ -71,7 +71,7 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
-const BUILD_VERSION = 'r18-stores-r24';
+const BUILD_VERSION = 'r18-stores-r25';
 
 // =====================================================================
 // In-Memory TTL Cache (v8 — purged on restart & validated on read/write)
@@ -1674,6 +1674,10 @@ async function regionalSteamBatch(ids,country){
     if(meta?.state==='unavailable'){records[id]={success:false,unavailable:true,restriction:steamRestriction(meta.item,id,country,meta.time)};continue;}
     const price=steamPrice(id,meta?.item,p||null,currency);
     const alternative=steamAlternative(id,meta?.item,currency);
+    if(!price&&!alternative&&meta?.item?.unlisted===true){
+      const restriction=steamRestriction(meta.item,id,country,meta.time);
+      if(restriction)records[id]={success:false,unavailable:true,restriction};
+    }
     if(price||alternative)records[id]={success:!!price,alternative,free:!!price?.free,
       checked:price?.packageId||price?.free?meta?.time:undefined,data:{price_overview:price}};
     if(alternative)alternative.verifiedAt=meta.time;
@@ -1825,6 +1829,7 @@ app.get('/api/game/:appId', async (req, res) => {
     const alternative=steamAlternative(appId,meta?.item,currency);
     if(alternative)alternative.verifiedAt=meta.time;
     const isFree=!!po?.free;
+    const restriction=!po&&!alternative?steamRestriction(meta?.item,appId,country,meta?.time):undefined;
     const priceAmt=isFree?0:po?po.final/100:null;
     const regularAmt=isFree?0:po?po.initial/100:null;
     const pos=steamSeeds.findIndex(g=>g.id===appId);
@@ -1845,7 +1850,8 @@ app.get('/api/game/:appId', async (req, res) => {
       isFree,alternative,expiresAt:po?.expiresAt,packageId:po?.packageId,
       verified: priceAmt !== null,
       liveDirect: priceAmt !== null,
-      priceStatus: priceAmt !== null ? 'live' : 'unavailable',
+      country,steamRestriction:restriction,
+      priceStatus: priceAmt !== null ? 'live' : restriction?.reason || 'unavailable',
       price: priceAmt !== null ? { amount: priceAmt, currency } : null,
       regular: regularAmt !== null ? { amount: regularAmt, currency } : null,
       cut: po?.discount_percent || 0,
@@ -1860,7 +1866,10 @@ app.get('/api/game/:appId', async (req, res) => {
     });
     if(!result){
       const info=(await steamVisibility([appId],country)).get(appId);
-      if(info?.state==='unavailable')return res.json({appId,title:steamList('all').find(g=>g.id===appId)?.name||'Steam game',verified:false,unavailable:true});
+      const restriction=steamRestriction(info?.item,appId,country,info?.time);
+      if(info?.state==='unavailable'||restriction)return res.json({appId,country,
+        title:info.item?.name||steamList('all').find(g=>g.id===appId)?.name||'Steam game',
+        verified:false,unavailable:true,priceStatus:restriction?.reason||'unavailable',steamRestriction:restriction});
       return res.status(404).json({error:'Steam game not found'});
     }
     res.json(result);
@@ -2551,14 +2560,7 @@ app.get('/api/epic/discover',async(req,res)=>{
 });
 
 function epicOffer(row,country) {
-  // ITAD shop 16. Do not substitute the first deal from another shop.
-  if (!Array.isArray(row?.deals)) return undefined;
-  return row.deals.find(d => Number(d?.shop?.id) === 16 && !d.voucher &&
-    d.price?.currency === PS_LOCALE_MAP[country]?.currency &&
-    Number.isFinite(d.price.amount) && (!d.expiry||Date.parse(d.expiry)>Date.now()) &&
-    (d.price.amount>0 || (d.price.amount===0 && !d.voucher && d.regular?.currency===d.price.currency &&
-      ((d.regular.amount===0 && !d.expiry && !d.cut) ||
-       (d.regular.amount>0 && d.cut===100 && Date.parse(d.expiry)>Date.now())))));
+  return publicEpicDeal(row,PS_LOCALE_MAP[country]?.currency);
 }
 function epicMatchCounts(country){
   const counts={epicId:0,epicTitle:0,steamId:0};
@@ -2595,7 +2597,7 @@ async function editionBackup(edition) {
       const prices=await epicPost('games/prices/v3?shops=16&country=IN',[id]);
       const row=Array.isArray(prices)&&prices.find(p=>p.id===id);
       const deal=epicOffer(row,'IN');
-      if(!deal||row.deals.filter(d=>epicOffer({deals:[d]},'IN')).length!==1)return null;
+      if(!deal)return null;
       const offer={
         live:true,verified:true,matchedBy:'epicId',country:'IN',currency:deal.price.currency,
         productId:edition.offerId,epicSlug:edition.slug,title:edition.title,url:edition.url,
@@ -4065,7 +4067,7 @@ app.get('/api/catalog/live-prices', async (req, res) => {
       }
 
       const restriction=steamJson[entry.steamAppId]?.restriction;
-      if(restriction)stores.steamRestriction=restriction;
+      if(restriction&&!entry.steamPackageId)stores.steamRestriction=restriction;
       if(steamJson[entry.steamAppId]?.alternative)stores.steamAlternative=steamJson[entry.steamAppId].alternative;
       if(entry.steamPackageId&&results.trilogy?.data)stores.steam=results.trilogy.data;
       // Reuse R9 detail lookups only within this market and for the same game.

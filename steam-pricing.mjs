@@ -35,6 +35,7 @@ function optionPrice(o,currency,overview){
 
 export function steamPrice(id,item,overview,currency){
   if(item?.success===15&&item.visible===false)return;
+  if(item && !visibleGame(item,id))return;
   if(visibleGame(item,id)){
     const options=(item.purchase_options||[]).filter(o=>o.packageid&&!o.bundleid&&o.included_game_count===1&&
       key(item.name)&&key(item.name)===key(o.purchase_option_name));
@@ -45,7 +46,13 @@ export function steamPrice(id,item,overview,currency){
     if(!overview&&item.is_free===true&&!item.is_free_temporarily)
       return {currency,initial:0,final:0,discount_percent:0,free:true};
   }
-  if(requiresPackage(id))return;
+  // A free weekend is not an ownership offer. Don't let an expired
+  // package discount return through the overview of the same game.
+  if(requiresPackage(id)||item?.is_free_temporarily&&overview?.final===0)return;
+  if(overview?.final<overview?.initial && item?.purchase_options?.some(o=>
+    o.packageid&&!o.bundleid&&o.included_game_count===1&&key(o.purchase_option_name)===key(item.name)&&
+    Number(o.final_price_in_cents)===overview.final&&o.active_discounts?.some(d=>!(Number(d.discount_end_date)*1000>Date.now()))
+  ))return;
   if(overview?.currency===currency&&Number.isSafeInteger(overview.final)&&overview.final>=0&&
      Number.isSafeInteger(overview.initial)&&overview.initial>0&&overview.initial>=overview.final)return overview;
 }
@@ -66,6 +73,11 @@ export function steamAlternative(id,item,currency){
 
 // Steam's visibility API spells the country restriction flag "unvailable".
 export function steamRestriction(item, id, country, verifiedAt) {
+  // Unlisted apps can still have a direct purchase option. Only flag a
+  // confirmed unlisted app when the store returned no purchasable package.
+  if (visibleGame(item,id) && item.unlisted===true && !item.is_free &&
+      !item.purchase_options?.length && !item.best_purchase_option)
+    return {productId:id,country,verifiedAt,reason:'unlisted'};
   if (item?.item_type === 0 && item.success === 15 && item.visible === false &&
       item.unvailable_for_country_restriction === true && String(item.id) === id &&
       String(item.appid) === id) return {productId:id,country,verifiedAt};
