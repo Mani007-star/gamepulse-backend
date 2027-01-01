@@ -29,7 +29,7 @@ test('the 400 additions have unique Steam IDs and stable game routes, without pr
   const {get}=setup(t);
   const html=await (await get('/')).text();
   const boot=JSON.parse(html.match(/id="gp-ssr-data"[^>]*>(.*?)<\/script>/s)[1]);
-  assert.equal(boot.catalog.length,1000);
+  assert.equal(boot.catalog.length,1500);
   assert.equal(collection.length,400);
   assert.equal(new Set(collection.map(g=>g.steamAppId)).size,400);
   const slugs=new Map(boot.catalog.map(g=>[g.slug,g]));
@@ -40,7 +40,7 @@ test('the 400 additions have unique Steam IDs and stable game routes, without pr
     const row=slugs.get(entry.slug);
     assert.equal(row.id,'aaa-'+entry.steamAppId);
     assert.equal(row.title,entry.title);
-    assert.deepEqual(row.stores,['steam']);
+    assert.deepEqual(row.stores,entry.slug==='just-cause-4-reloaded'?['steam','epic']:['steam']);
   }
   const slides=JSON.parse(html.match(/id="gpSlides">(.*?)<\/script>/s)[1]);
   assert.equal(slides.length,6);
@@ -121,7 +121,7 @@ test('homepage search supports abbreviations, filters, saved games, regional pri
   assert.equal(search('hollow knight')[0],game.slug);
   assert.deepEqual(search('','featured','IN',[id]),[game.slug]);
   fields.gpCollection.value='added';
-  assert.equal(search().length,400);
+  assert.equal(search().length,500);
   fields.gpCollection.value='picks';
   assert.deepEqual(search(),[game.slug]);
   fields.gpCollection.value='';

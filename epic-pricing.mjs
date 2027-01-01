@@ -5,6 +5,8 @@ const fields = 'id title status effectiveDate expiryDate isCodeRedemptionOnly of
 // Shorter searches work around punctuation and storefront naming differences.
 // They only affect search terms. The returned offer still needs an exact match.
 const searchTerms = new Map([
+  ['Slay the Princess — The Pristine Cut','Slay the Princess'],
+  ['Just Cause 4 Reloaded','Just Cause 4'],
   ['The Crew Motorfest','Motorfest'],
   ['FOR HONOR','For Honor Standard'],
   ['Dying Light 2 Stay Human - Reloaded Edition','Dying Light 2'],
@@ -44,6 +46,13 @@ export function storeQuote(entry, elements, country, currency, now=Date.now()) {
       titleKey(g.title)===titleKey(entry.title);
     if (!g?.id || !(g.offerType==='BASE_GAME'||exactEdition) || !g.categories?.some(c=>c.path==='games') ||
         g.categories.some(c=>/addons|dlc|demo|bundle|trial/i.test(c.path))) return false;
+    if(entry.slug==='slay-the-princess-the-pristine-cut'||entry.slug==='just-cause-4-reloaded'){
+      // Product pages confirm the exact edition even when Epic shortens its search title.
+      const listing=epicListings.get(entry.slug);
+      const page=(g.offerMappings?.[0]?.pageSlug||g.productSlug||'').replace(/\/home$/,'');
+      return g.id===listing.offerId && page===listing.page &&
+        [listing.title,entry.title].some(t=>titleKey(g.title)===titleKey(t));
+    }
     if(entry.slug==='for-honor'||entry.slug==='the-crew-motorfest'){
       const listing=epicListings.get(entry.slug);
       return g.id===listing.offerId && titleKey(g.title)===titleKey(listing.title);
@@ -92,7 +101,8 @@ export async function readStore(entries,country,currency,request=fetch,onRejecte
     const elements=catalog['g'+i]?.elements;
     const quote=storeQuote(entry,elements,country,currency);
     // A rejected exact product must not be resurrected by a backup list price.
-    if(!quote && entry.offerId && Array.isArray(elements) && elements.some(o=>o?.id===entry.offerId))
+    const reviewedId=entry.offerId||epicListings.get(entry.slug)?.offerId;
+    if(!quote && reviewedId && Array.isArray(elements) && elements.some(o=>o?.id===reviewedId))
       onRejected(entry);
     return quote;
   }).filter(Boolean);

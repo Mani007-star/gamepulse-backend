@@ -1,6 +1,8 @@
 // Reviewed Epic base listings. These are identifiers only. Prices come from regional offers.
 // GamePulse slug, Epic offer ID, Epic page slug, store title
 const listings = [
+  ["slay-the-princess-the-pristine-cut","01e52858ca1b410eae7e1c24af64f629","slay-the-princess-ce207e","Slay the Princess"],
+  ["just-cause-4-reloaded","f6db79620fd849a685f8b463d3a8bf2d","just-cause-4","Just Cause 4 Reloaded"],
   ["the-crew-motorfest", "7deb3f39776e452a916203238b7f81d7", "the-crew-motorfest", "The Crew™ Motorfest Standard Edition"],
   ["for-honor", "a99dee8a19a046c581297e8d8a0f96bd", "for-honor", "For Honor Standard"],
   ["007-first-light", "0262ed21ea3747eda9636428445c6edc", "007-first-light-182cea", "007 First Light"],
@@ -343,6 +345,8 @@ const indiaChecks = new Map([
 ]);
 
 export function epicReviewReason(slug,country) {
+  // The legacy Epic listing never establishes ownership of Enhanced.
+  if(slug==='conan-exiles-enhanced')return 'edition_unconfirmed';
   if(requiresEpicPurchaseCheck(slug))return 'code_redemption_only';
   if(country==='IN' && indiaChecks.has(slug))
     return indiaChecks.get(slug)?'other_edition':'purchase_unconfirmed';

@@ -1,4 +1,5 @@
 import {collection} from './collection.mjs';
+import {releases} from './releases.mjs';
 import { fallbackArt } from './cover.mjs';
 import { libraryShell } from './library.mjs';
 import { historyMarkup } from './history.mjs';
@@ -20,7 +21,7 @@ const DEFAULT_BACKEND_URL = 'https://gamepulse-backend-ycvb.onrender.com';
 const DEFAULT_FALLBACK_COUNTRY = 'IN';
 const MIN_INDEXABLE_PSEO_GAMES = 3;
 const GOOGLE_SITE_VERIFICATION_TOKEN = 'cnETD4-Ok6V33SLq3oYhHySgx-ccodfOnNGt4BHyroo';
-const BUILD_VERSION = 'r25';
+const BUILD_VERSION = 'r26';
 
 function getTodayIsoDate() {
   return new Date().toISOString().slice(0, 10);
@@ -1045,7 +1046,8 @@ function registerSteamRow(row){
 for(const row of [...expansion,...additions])registerSteamRow(row);
 const editionListings=[{"id":"gp-grand-theft-auto-the-trilogy-the-definitive-edition","slug":"grand-theft-auto-the-trilogy-the-definitive-edition","title":"Grand Theft Auto: The Trilogy – The Definitive Edition","stores":["steam","xbox","ps"],"xboxBigId":"9MXMJFNZMVWD","xboxTitle":"Grand Theft Auto: The Trilogy – The Definitive Edition","steamAppId":"","steamPackageId":"817628","year":2021,"artworkOverride":"https://store-images.s-microsoft.com/image/apps.24629.13891741615152497.1b51db0f-d07a-4f3e-99a9-33969e284e22.246aecc3-1c89-4dad-97a5-10815d8c0c26","tags":["open world","action","GTA","crime","San Andreas","Vice City","GTA III","GTA 3","trilogy"],"altTitles":[],"edition":"Trilogy bundle"},{"id":"gp-grand-theft-auto-iv","slug":"grand-theft-auto-iv","title":"Grand Theft Auto IV","stores":["xbox"],"xboxBigId":"BRQ2SCZCTXF2","xboxTitle":"Grand Theft Auto IV","steamAppId":"","steamPackageId":null,"year":2008,"artworkOverride":"https://store-images.s-microsoft.com/image/apps.32542.69304479265522151.5b8601c1-35b0-4bad-bcff-f51fb0ce43d8.c79f10c0-c283-400b-ba1e-3d9697084c66","tags":["open world","action","GTA","crime","GTA 4"],"altTitles":[],"edition":"Base game"}];
 for(const g of editionListings)registerCatalogGame(g);
-for(const row of collection)registerSteamRow({...row,recent:true});
+for(const row of collection)registerSteamRow(row);
+for(const row of releases)registerSteamRow({...row,recent:true});
 for(const game of CATALOG){
  if(['12210','949230','1363080'].includes(game.steamAppId)){
    game.stores=game.stores.filter(s=>s!=='xbox');
@@ -2827,12 +2829,13 @@ function renderPageShell({
         </div>
       </div>
       <div class="pt-4 border-t border-slate-800/60 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-        <span id="footerRegionNote">© 2026 GamePulse (${escapeHtml(region.flag)} ${escapeHtml(region.currency)}) • Verified standalone base-game pricing • <strong class="text-slate-400">Build: ${escapeHtml(BUILD_VERSION)}</strong></span>
+        <span id="footerRegionNote">© 2027 GamePulse (${escapeHtml(region.flag)} ${escapeHtml(region.currency)}) • Verified standalone base-game pricing • <strong class="text-slate-400">Build: ${escapeHtml(BUILD_VERSION)}</strong></span>
         <div class="flex items-center gap-4">
           <a href="/sitemap.xml" class="hover:text-slate-300">XML Sitemap</a>
           <a href="/robots.txt" class="hover:text-slate-300">Robots.txt</a>
         </div>
       </div>
+      <p class="gp-sources">Additional catalogue metadata adapted from <a href="https://steamfps.com/state-of-steamos">SteamFPS</a> and <a href="https://github.com/GC108/steam-launch-lever-panel-2026">SteamForecast</a> under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</p>
     </footer>
   </main>
 
@@ -2890,7 +2893,7 @@ function renderPageShell({
       var VERIFIED_SLUG_IDS = boot.verifiedSlugProductIds || {};
       var BLOCKED_ADDON_IDS = new Set(boot.blockedXboxAddonIds || []);
       var BLOCKED_RETAILERS = boot.blockedPhysicalRetailers || [];
-      var BUILD_VER = boot.buildVersion || 'r25';
+      var BUILD_VER = boot.buildVersion || 'r26';
       var BACKEND_URL = stripTrailingSlashes(window.__GP_BACKEND_URL__ || '');
       var HAS_LIVE_BACKEND = Boolean(BACKEND_URL && BACKEND_URL.indexOf('localhost') === -1 && BACKEND_URL.indexOf('127.0.0.1') === -1);
 
@@ -3263,7 +3266,7 @@ function renderPageShell({
         updateFeaturePrice();
         syncAlerts();paintLibrary();
         if (dom.footerRegionNote) {
-          dom.footerRegionNote.innerHTML = '© 2026 GamePulse (' + esc(reg.flag) + ' ' + esc(reg.currency) + ') • Verified standalone base-game pricing • <strong class="text-slate-400">Build: ' + esc(BUILD_VER) + '</strong>';
+          dom.footerRegionNote.innerHTML = '© 2027 GamePulse (' + esc(reg.flag) + ' ' + esc(reg.currency) + ') • Verified standalone base-game pricing • <strong class="text-slate-400">Build: ' + esc(BUILD_VER) + '</strong>';
         }
         document.querySelectorAll('[data-game-slug]').forEach(function(card) {
           var slug = card.getAttribute('data-game-slug');
