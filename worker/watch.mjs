@@ -28,9 +28,11 @@ export function paidTarget(digital,stores) {
   return result;
 }
 
-// Store switches and the target input survive delayed price updates.
-// Choosing a preset never silently changes a user's typed price.
-export function bindWatch(form, saved, current, region, money, icon, label, lowest) {
+// Keep the editor in the browser script. Serializing a compiled function with
+// nested functions can copy references to Wrangler helpers the browser lacks.
+export const watchClient=String.raw`
+var watchOffer=${watchOffer.toString()}, watchLabel=${watchLabel.toString()}, paidTarget=${paidTarget.toString()};
+function bindWatch(form, saved, current, region, money, icon, label, lowest) {
   const target=form.querySelector('input[type=number]');
   const options=form.querySelector('[data-watch-options]');
   const low=form.querySelector('[data-watch-low]');
@@ -90,5 +92,4 @@ export function bindWatch(form, saved, current, region, money, icon, label, lowe
   refresh();
   return {refresh,selection:()=>selected().length?chosen?.slice()??null:[]};
 }
-
-export const watchClient=`var watchOffer=${watchOffer.toString()}, watchLabel=${watchLabel.toString()}, paidTarget=${paidTarget.toString()}, bindWatch=${bindWatch.toString()};`;
+`;

@@ -1,13 +1,18 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import worker from '../worker/worker.mjs';
+import {pathToFileURL} from 'node:url';
 import {releases} from '../worker/releases.mjs';
 import {epicListings,epicReviewReason} from '../epic-listings.mjs';
 import {storeQuote,storeURL,createStoreCache} from '../epic-pricing.mjs';
 import {recoverMarket} from '../worker/store-recovery.mjs';
-import {watchOffer,watchLabel,paidTarget,bindWatch} from '../worker/watch.mjs';
+import {watchOffer,watchLabel,paidTarget} from '../worker/watch.mjs';
 import {alertState} from '../worker/insights.mjs';
 import {historyFacts,dealOffer,dealLabel} from '../worker/deal-views.mjs';
+
+// Set GAMEPULSE_TEST_BUNDLE to the Worker file from wrangler deploy --dry-run
+// to exercise the final browser program, including any bundler transformations.
+const worker=(await import(process.env.GAMEPULSE_TEST_BUNDLE
+  ? pathToFileURL(process.env.GAMEPULSE_TEST_BUNDLE) : '../worker/worker.mjs')).default;
 
 const region={code:'IN',currency:'INR'};
 const now=()=>new Date().toISOString();
@@ -107,7 +112,8 @@ test('store-specific alerts exclude other editions, countries, currencies and ex
   assert.equal(alertState(zero,region,watchOffer(zero,[ps])),'waiting');
 });
 
-test('watch editor preserves store choices and the target across delayed price updates',()=>{
+test('rendered watch editor preserves store choices and target across delayed updates',async t=>{
+  const {ui:{bindWatch,watchLabel,paidTarget}}=await renderClient(t);
   const events=()=>({dataset:{},classList:{toggle(){}},addEventListener(k,fn){this[k]=fn},
     setAttribute(k,v){this[k]=v},setCustomValidity(v){this.error=v},focus(){this.focused=true}});
   const boxes=[],buttons=['all','pc','console'].map(watchSet=>({...events(),dataset:{watchSet}}));
@@ -182,15 +188,7 @@ test('sale views choose qualifying offers, respect store filters and require exp
   assert.equal(dealOffer([sale,soon],'drops','',false,t),null);
 });
 
-test('the rendered catalogue lazily opens regional prices and ranks actual store observations',async t=>{
-  const t0=Date.now(),games=releases.slice(0,4),ids=games.map(g=>'aaa-'+g.steamAppId);
-  const offers={};
-  for(const [i,g] of games.entries()){
-    const price=i+2,regular=price*2,from=[10,16,9,6][i];
-    const history=historyFacts([[t0-4*hour,2],[t0-3*hour,from],[t0-hour,price]],price,t0);
-    offers[ids[i]]={steam:{...makeOffer('steam',price,{regular}),...history,productId:g.steamAppId,
-      verifiedAt:now(),expiresAt:i===3?null:stamp(t0+(3-i)*hour),url:'https://store.steampowered.com/app/'+g.steamAppId+'/'}};
-  }
+async function renderClient(t,offers={}){
   const env={GAMEPULSE_PRICES:{get:async key=>key==='gp9:catalog:IN'?structuredClone({offers}):null,put:async()=>{}}};
   globalThis.caches={default:{match:async()=>null,put:async()=>{}}};
   t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:503}));
@@ -206,9 +204,22 @@ test('the rendered catalogue lazily opens regional prices and ranks actual store
   }};
   doc.getElementById('gp-ssr-data').textContent=html.match(/id="gp-ssr-data"[^>]*>(.*?)<\/script>/s)[1];
   const client=app.slice(0,app.indexOf('function redraw(reset)'))+
-    'return {boot,state,index,gridChooser,read:livePrices,byId, list:function(view,region,saved){'+
+    'return {boot,state,index,gridChooser,bindWatch,watchLabel,paidTarget,read:livePrices,byId, list:function(view,region,saved){'+
     'dealView=view;state.regionCode=region;state.library=saved;return gameList().map(g=>g.id)}};})()';
   const ui=new Function('window','document','URLSearchParams','return '+client.trim())({location:{search:''}},doc,URLSearchParams);
+  return {ui,fields};
+}
+
+test('the rendered catalogue lazily opens regional prices and ranks actual store observations',async t=>{
+  const t0=Date.now(),games=releases.slice(0,4),ids=games.map(g=>'aaa-'+g.steamAppId);
+  const offers={};
+  for(const [i,g] of games.entries()){
+    const price=i+2,regular=price*2,from=[10,16,9,6][i];
+    const history=historyFacts([[t0-4*hour,2],[t0-3*hour,from],[t0-hour,price]],price,t0);
+    offers[ids[i]]={steam:{...makeOffer('steam',price,{regular}),...history,productId:g.steamAppId,
+      verifiedAt:now(),expiresAt:i===3?null:stamp(t0+(3-i)*hour),url:'https://store.steampowered.com/app/'+g.steamAppId+'/'}};
+  }
+  const {ui,fields}=await renderClient(t,offers);
   const list=(view,saved=[],country='IN')=>ui.list(view,country,saved);
   assert.equal(ui.index.size,0);
   assert.equal(ui.state.liveCache[ids[0]+':IN'],undefined);
