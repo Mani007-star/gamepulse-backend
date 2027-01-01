@@ -1,0 +1,176 @@
+/* The watch editor shares the existing comparison dialog and its focus trap. */
+#modalBody .watch-hero {
+  --split:44%;display:grid;grid-template-columns:minmax(0,var(--split)) minmax(0,1fr);
+  align-items:stretch;padding:0;isolation:isolate;background:var(--lab-surface)
+}
+#modalBody .watch-hero .lab-art {
+  width:var(--split);height:100%;left:0;right:auto;mask-image:none;object-position:center
+}
+#modalBody .watch-hero:after {
+  width:var(--split);background:linear-gradient(0deg,#03070bf7 0%,#040910bd 39%,#04101515 78%),
+    linear-gradient(90deg,#05090d59,transparent 70%)
+}
+#modalBody .watch-hero.lab-cover .lab-art {
+  height:auto;max-height:57%;mask-image:linear-gradient(#000 60%,transparent)
+}
+.watch-hero .lab-copy {
+  min-width:0;align-self:end;padding:clamp(20px,3vw,36px);position:relative
+}
+#modalBody .watch-hero .lab-copy h2 {
+  font-size:clamp(30px,3.4vw,48px);width:100%;line-height:1.08
+}
+.watch-hero .lab-meta,.watch-hero .lab-best {flex-wrap:wrap}
+.watch-hero .lab-target {
+  display:flex;flex-direction:column;justify-content:center;gap:12px;
+  background:radial-gradient(ellipse at 0 0,#18313180,transparent 60%),var(--lab-surface);
+  min-width:0;padding:32px clamp(24px,3vw,42px) 25px;border-left:1px solid #ffffff14
+}
+.watch-hero .lab-target h3 {
+  color:#f6fafa;display:flex;align-items:center;gap:12px;font-size:clamp(23px,2vw,30px);
+  letter-spacing:-.04em;font-weight:720;margin-right:32px;line-height:1.2
+}
+.watch-hero .lab-target .gp-icon {display:inline-block;flex:none}
+.watch-hero fieldset {min-width:0;border:0;margin:0;padding:0}
+.watch-hero legend,.watch-hero [data-watch-summary],.watch-hero small {color:#bbc7d2;font-size:13px;line-height:1.45}
+.watch-hero .watch-presets {display:flex;flex-wrap:wrap;gap:7px;margin:14px 0 12px}
+.watch-presets button {
+  background:#151e26;border-radius:99px;border:1px solid #38444c;padding:7px 15px;min-height:36px;
+  font-size:13px;font-weight:630;color:#e6eef4
+}
+.watch-presets button:disabled {display:none}
+.watch-presets button[aria-pressed=true] {background:#0b4d40;color:#86ffe0;border-color:#247865}
+.watch-hero [data-watch-options] {display:grid;gap:9px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.watch-hero [data-watch-options] label {
+  cursor:pointer;display:flex;align-items:center;min-width:0;gap:9px;
+  font-size:14px;font-weight:620;min-height:54px;color:#f3f5f7;border-radius:11px;
+  border:1px solid #374550;background:#151b23;padding:10px 13px
+}
+.watch-hero [data-watch-options] label:only-child {grid-column:1/-1}
+.watch-hero [data-watch-options] label:has(:checked) {background:#102c29;border-color:var(--mint)}
+.watch-hero [data-watch-options] svg {color:#f6fafb}
+.watch-hero input[type=checkbox] {margin-left:auto;accent-color:var(--mint);flex:none;width:18px;height:18px;cursor:pointer}
+.watch-hero .lab-target>label {color:#fff;font-size:14px;font-weight:630;margin:5px 0 -6px}
+.watch-input {
+  display:flex;align-items:center;gap:6px;border:1px solid #40505b;background:#0a1016;
+  color:#f5fbff;font-size:19px;padding:0 16px;border-radius:11px
+}
+.watch-input span {color:#a5b2bf;font-size:13px}
+.watch-input:focus-within {outline:2px solid var(--mint);outline-offset:1px}
+.watch-input #modalAlertTarget {
+  flex:1;min-width:0;width:100%;padding:9px 0;background:none;box-shadow:none;
+  border:none;outline:none;font-size:20px;font-weight:660;color:#fff;min-height:48px
+}
+.watch-hero [data-watch-low] {
+  color:var(--mint);text-align:left;font-weight:620;font-size:13px;text-decoration:underline;
+  text-underline-offset:3px;min-height:30px
+}
+.watch-hero .watch-error {color:#ffb08d}
+.watch-hero #modalSetAlertBtn {
+  width:100%;min-height:47px;border-radius:11px;color:#041711;background:var(--mint);
+  font-weight:750;font-size:16px
+}
+.watch-hero #modalSetAlertBtn:hover {background:#8dffe4}
+.watch-hero .lab-target small {text-align:center;font-size:12px}
+/* Deal collections and always-visible information on touchscreens. */
+.gp-deal-views {margin:10px 0 16px}
+.gp-deal-views [role=group] {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--gap)}
+.gp-deal-views button {
+  --accent:#65edd3;--tint:#153935;
+  display:flex;align-items:center;gap:12px;text-align:left;padding:12px 15px;min-height:60px;
+  border-radius:13px;font-weight:660;color:#f0f5fa;letter-spacing:-.018em;font-size:clamp(13px,1vw,16px);
+  border:1px solid #ffffff20;background:linear-gradient(112deg,var(--tint),#11171d 76%)
+}
+.gp-deal-views button[data-deal-view=ending] {--accent:#ffc275;--tint:#36261c}
+.gp-deal-views button[data-deal-view=returned] {--accent:#c8b4ff;--tint:#2b2242}
+.gp-deal-views button[data-deal-view=wishlist] {--accent:#8ecbff;--tint:#122c41}
+.gp-deal-views button:is([aria-pressed=true],:hover) {border-color:var(--accent);color:var(--accent)}
+.gp-deal-views .gp-icon {color:var(--accent);flex:none}
+.gp-deal-views p {color:#bec9d4;margin:12px 0 0;font-size:14px}
+.gp-sources {font-size:12px;color:#a3b1bc}
+.gp-sources a {color:#c7dfef;text-decoration:underline;text-underline-offset:3px}
+[data-deal-ribbon] {
+  position:absolute;left:9px;bottom:8px;font-size:12px;background:#051114f5;
+  color:#95f9e2;padding:4px 8px;border-radius:6px;max-width:95%;font-weight:700
+}
+.watch-hero button:focus-visible,.gp-deal-views button:focus-visible,#dealTabs>*:focus-visible,
+.watch-hero [data-watch-options] label:has(:focus-visible) {outline:2px solid #fff;outline-offset:3px}
+@media(hover:hover) and (pointer:fine) {
+  .gp-tile:hover [data-deal-ribbon],.gp-tile a:focus-visible [data-deal-ribbon] {opacity:0}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .gp-deal-views button,.watch-hero button,.watch-hero [data-watch-options] label {transition:color .16s,border-color .16s,background-color .16s,transform .16s}
+  .gp-deal-views button:active,.watch-hero button:active {transform:scale(.985)}
+  .watch-hero .lab-art {animation:gpFrame .55s ease-out}
+  @keyframes gpFrame {from{opacity:.7;transform:scale(1.035)}to{opacity:1;transform:none}}
+  @media(hover:hover) and (pointer:fine) {
+    .gp-deal-views button:hover {transform:translateY(-2px)}
+    .gp-cover>img {transition:transform .38s cubic-bezier(.22,.7,.2,1)}
+    .gp-tile:hover .gp-cover>img {transform:scale(1.045)}
+  }
+}
+@media(max-width:970px) {
+  #modalBody .watch-hero {--split:39%}
+  .watch-hero .lab-target {padding:30px 19px 20px}
+  .watch-hero [data-watch-options] label {padding:8px;gap:6px;font-size:13px}
+  .gp-deal-views button {gap:7px;padding:11px}
+}
+@media(max-width:760px) {
+  #modalBody .watch-hero {--split:100%;display:block;min-height:auto}
+  #modalBody .watch-hero .lab-art,#modalBody .watch-hero.lab-cover .lab-art {
+    height:258px;max-height:none;mask-image:linear-gradient(#000 22%,#000a 48%,transparent)
+  }
+  #modalBody .watch-hero:after {height:258px;background:linear-gradient(transparent,#11161c)}
+  .watch-hero .lab-copy {padding:89px 18px 14px}
+  #modalBody .watch-hero .lab-copy h2 {font-size:clamp(23px,6.5vw,32px)}
+  .watch-hero .lab-target {background:#11161c;border-left:0;border-top:1px solid #ffffff18;padding:18px;gap:10px}
+  .watch-hero .lab-target h3 {font-size:21px}
+  .watch-presets button {min-height:40px;padding:6px 12px}
+  .watch-hero [data-watch-options] label {min-height:48px}
+  .gp-deal-views {margin:5px 0 13px}
+  .gp-deal-views [role=group] {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .gp-deal-views button {font-size:13px;line-height:1.22;min-height:50px;padding:9px}
+  .gp-deal-views p {font-size:13px}
+  [data-deal-ribbon] {left:6px;bottom:5px;font-size:11px;padding:3px 6px}
+}
+@media(max-width:480px) {
+  .watch-hero .lab-target {padding:16px 13px}
+  .watch-presets button {font-size:12px;padding-inline:9px}
+  .watch-hero [data-watch-options] label {font-size:12px}
+  .watch-hero [data-watch-options] .gp-icon {width:17px}
+  .gp-deal-views button {font-size:12px}
+}
+@media(max-width:359px) {
+  .watch-hero [data-watch-options] .gp-icon {display:none}
+  .watch-hero .watch-presets {gap:4px}
+  .watch-presets button {padding-inline:7px}
+}
+.lab-actions .watch-toggle {display:none}
+.gp-deal-views button,.gp-trending,.gp-trending span {min-width:0;overflow-wrap:anywhere}
+.gp-trending svg {flex:none}
+#gpMenu {overscroll-behavior:contain;scroll-padding-block:12px}
+@media(max-width:760px) {
+  .lab-actions .watch-toggle {display:flex}
+  #modalBody .watch-hero[data-watch-open=false] .lab-target {display:none}
+  .watch-hero .lab-target {scroll-margin-block:16px}
+  .watch-hero .lab-actions button {min-height:44px;white-space:normal}
+  #dealTabs {padding-inline:max(4px,env(safe-area-inset-left)) max(4px,env(safe-area-inset-right));gap:3px}
+  #dealTabs>* {min-width:0;height:52px;border-radius:14px;line-height:1.15}
+  #dealTabs>:is([aria-current],[aria-pressed=true],[aria-expanded=true]) {
+    background:linear-gradient(175deg,#59ffdb1c,#59ffdb07);box-shadow:inset 0 1px #7cffeb1f
+  }
+  #gpMenu :is(a,button),#gpFilterButton,#gpViewAll {min-height:44px}
+  #gpMenu :is(a,button):focus-visible {outline:2px solid var(--mint)}
+  .gp-tile [data-bookmark] {width:44px;height:44px}
+  .gp-tile [data-bookmark] svg {width:19px}
+  .gp-catalogue-bar:has(.gp-total.is-result) {flex-wrap:wrap}
+  #gpViewAll {margin-left:auto}
+  .gp-deal-views .gp-icon {width:17px}
+}
+@media(max-width:359px) {
+  #dealTabs>* {font-size:11px}
+  .gp-deal-views button {padding:8px 6px;gap:5px}
+}
+@media(prefers-reduced-motion:no-preference) and (max-width:760px) {
+  #gpMenu:not([hidden]),.watch-hero[data-watch-open=true] .lab-target {animation:gpReveal .18s ease-out}
+  @keyframes gpReveal {from{opacity:.3;transform:translateY(8px)}to{opacity:1;transform:none}}
+}

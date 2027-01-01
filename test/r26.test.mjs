@@ -5,6 +5,9 @@ import {releases} from '../worker/releases.mjs';
 import {epicListings,epicReviewReason} from '../epic-listings.mjs';
 import {storeQuote,storeURL,createStoreCache} from '../epic-pricing.mjs';
 import {recoverMarket} from '../worker/store-recovery.mjs';
+import {watchOffer,watchLabel,paidTarget,bindWatch} from '../worker/watch.mjs';
+import {alertState} from '../worker/insights.mjs';
+import {historyFacts,dealOffer,dealLabel} from '../worker/deal-views.mjs';
 
 const region={code:'IN',currency:'INR'};
 const now=()=>new Date().toISOString();
@@ -75,4 +78,159 @@ test('unconfirmed Steam rows get a turn in one bounded batch without starving ol
   assert.equal(info.steam.next,35);
   assert.equal(db['90'].steamRestriction.country,'IN');
   assert.equal(db['90'].steam,undefined);
+});
+
+const makeOffer=(id,price,extra={})=>({id,price,country:'IN',currency:'INR',verified:true,regular:10,cut:50,...extra});
+const hour=3600000;
+const stamp=t=>new Date(t).toISOString();
+
+test('store-specific alerts exclude other editions, countries, currencies and expired sales',()=>{
+  const target={country:'IN',currency:'INR',target:3};
+  const steam=makeOffer('steam',5),epic=makeOffer('epic',4),ps=makeOffer('ps',2);
+  const all=[steam,epic,ps];
+  const pc={...target,stores:['steam','epic']};
+  assert.equal(watchOffer(target,all),ps);
+  assert.equal(watchOffer({...target,stores:null},all),ps);
+  assert.equal(watchOffer(pc,all),epic);
+  assert.equal(alertState(pc,region,watchOffer(pc,all)),'tracking');
+  assert.equal(watchOffer({...pc,stores:[]},all),null);
+  assert.equal(watchOffer({...pc,stores:['steam']},all),steam);
+  assert.equal(watchOffer({...pc,stores:['xbox']},all),null);
+  assert.equal(watchLabel(null),'All stores');
+  assert.equal(watchLabel(['epic','ps']),'Epic Games + PlayStation');
+  for(const invalid of [{verified:false},{currency:'USD'},{country:'US'},{price:NaN},{price:-1},
+    {alternative:{title:'Bundle'}},{expiresAt:'invalid'},{expiresAt:stamp(Date.now()-hour)}]){
+    assert.equal(watchOffer(pc,[makeOffer('steam',1,invalid),ps]),null);
+  }
+  const zero={...pc,target:0};
+  assert.equal(alertState(zero,region,watchOffer(zero,[makeOffer('steam',0)])),'reached');
+  assert.equal(alertState(zero,region,watchOffer(zero,[ps])),'waiting');
+});
+
+test('watch editor preserves store choices and the target across delayed price updates',()=>{
+  const events=()=>({dataset:{},classList:{toggle(){}},addEventListener(k,fn){this[k]=fn},
+    setAttribute(k,v){this[k]=v},setCustomValidity(v){this.error=v},focus(){this.focused=true}});
+  const boxes=[],buttons=['all','pc','console'].map(watchSet=>({...events(),dataset:{watchSet}}));
+  const options={...events(),append(tile){boxes.push({...events(),value:tile.innerHTML.match(/value="(\w+)"/)[1]})},
+    querySelectorAll(selector){return selector==='input'?boxes:boxes.filter(el=>el.checked)}};
+  const target={...events(),value:'12.34'},summary=events(),low=events();
+  const fields={'input[type=number]':target,'[data-watch-options]':options,'[data-watch-low]':low,'[data-watch-summary]':summary};
+  const form={ownerDocument:{createElement:()=>({})},querySelector:q=>fields[q],querySelectorAll:()=>buttons};
+  const offers=[makeOffer('steam',5,{paidLow:3}),makeOffer('epic',4,{trackedLow:2}),makeOffer('ps',3,{paidLow:1})];
+  const editor=bindWatch(form,{stores:['steam']},()=>offers,region,String,()=>'',watchLabel,paidTarget);
+  assert.deepEqual(editor.selection(),['steam']);
+  assert.match(low.textContent,/3 · Steam/);
+  buttons[1].click();
+  assert.deepEqual(editor.selection(),['steam','epic']);
+  assert.equal(buttons[1]['aria-pressed'],'true');
+  offers.push(makeOffer('xbox',4,{paidLow:0}));
+  editor.refresh();
+  assert.equal(target.value,'12.34');
+  assert.deepEqual(editor.selection(),['steam','epic']);
+  low.click();
+  assert.equal(target.value,'2');
+  assert.equal(target.focused,true);
+  buttons[2].click();
+  assert.deepEqual(editor.selection(),['ps','xbox']);
+  assert.match(low.textContent,/1 · PlayStation/);
+  boxes.forEach(box=>box.checked=false);
+  options.change();
+  assert.deepEqual(editor.selection(),[]);
+  assert.ok(boxes[0].error&&low.hidden);
+  boxes[3].checked=true;
+  options.change();
+  assert.deepEqual(editor.selection(),['xbox']);
+  assert.equal(boxes[0].error,'');
+  assert.ok(low.hidden);
+  buttons[0].click();
+  assert.equal(editor.selection(),null);
+  assert.ok(boxes.every(box=>box.checked));
+  assert.equal(target.value,'2');
+});
+
+test('price changes need a real previous observation and returning lows require an earlier match',()=>{
+  const t=Date.now(),series=[[t-5*hour,0],[t-4*hour,3],[t-3*hour,6],[t-hour,3]];
+  const facts=historyFacts(series,3,t);
+  assert.deepEqual(facts,{paidLow:3,movement:{at:t-hour,from:6,to:3,returned:true}});
+  assert.equal(historyFacts(series.slice(-2),3,t).movement.returned,false);
+  assert.equal(historyFacts([[t-6*hour,1],...series],3,t).movement.returned,false);
+  assert.equal(historyFacts(series,4,t).movement,null);
+  assert.equal(historyFacts(series,3,t+8*86400000).movement,null);
+  assert.equal(historyFacts([[t-hour,5],[t,6]],6,t).movement,null);
+  assert.equal(historyFacts([[t-hour,3],[t,0]],0,t).movement.returned,false);
+  assert.deepEqual(historyFacts([[t,0],[t+hour,1],null,[t,NaN]],0,t),{paidLow:null,movement:null});
+  const o=makeOffer('steam',3,facts);
+  assert.equal(dealOffer([o],'returned','',false,t),o);
+  assert.equal(dealOffer([{...o,price:2}],'drops','',false,t),null);
+  assert.equal(dealOffer([o],'returned','',false,t+8*86400000),null);
+  assert.equal(dealLabel(o,'drops',String,region,t),'Down 3');
+});
+
+test('sale views choose qualifying offers, respect store filters and require explicit expiry for urgency',()=>{
+  const t=Date.now(),sale=makeOffer('steam',5),full=makeOffer('ps',1,{regular:1,cut:0});
+  const timed=hours=>makeOffer('epic',8,{expiresAt:stamp(t+hours*hour)});
+  const soon=timed(1),later=timed(72);
+  assert.equal(dealOffer([full,sale],'','',false,t),sale);
+  assert.equal(dealOffer([full,sale],'wishlist','',false,t),null);
+  assert.equal(dealOffer([full,sale],'wishlist','',true,t),sale);
+  assert.equal(dealOffer([full,sale],'wishlist','ps',true,t),null);
+  assert.equal(dealOffer([full,sale,soon,later],'ending','',false,t),soon);
+  assert.equal(dealOffer([later],'ending','',false,t),later);
+  assert.equal(dealOffer([sale,timed(-1),timed(73)],'ending','',false,t),null);
+  assert.equal(dealOffer([sale,{...soon,verified:false},{...soon,alternative:{}}],'ending','',true,t),null);
+  assert.equal(dealLabel(soon,'ending',String,region,t),'Ends in 60m');
+  assert.equal(dealOffer([sale,soon],'drops','',false,t),null);
+});
+
+test('the rendered catalogue lazily opens regional prices and ranks actual store observations',async t=>{
+  const t0=Date.now(),games=releases.slice(0,4),ids=games.map(g=>'aaa-'+g.steamAppId);
+  const offers={};
+  for(const [i,g] of games.entries()){
+    const price=i+2,regular=price*2,from=[10,16,9,6][i];
+    const history=historyFacts([[t0-4*hour,2],[t0-3*hour,from],[t0-hour,price]],price,t0);
+    offers[ids[i]]={steam:{...makeOffer('steam',price,{regular}),...history,productId:g.steamAppId,
+      verifiedAt:now(),expiresAt:i===3?null:stamp(t0+(3-i)*hour),url:'https://store.steampowered.com/app/'+g.steamAppId+'/'}};
+  }
+  const env={GAMEPULSE_PRICES:{get:async key=>key==='gp9:catalog:IN'?structuredClone({offers}):null,put:async()=>{}}};
+  globalThis.caches={default:{match:async()=>null,put:async()=>{}}};
+  t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:503}));
+  const page=await worker.fetch(new Request('https://example.org/?country=IN'),env,{waitUntil:p=>p.catch(()=>{})});
+  const html=await page.text();
+  assert.match(html,/href="\/r26\/alerts.css"/);
+  assert.equal((html.match(/<button type="button" data-deal-view=/g)||[]).length,4);
+  const app=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(x=>x[1]).find(s=>s.includes('var CATALOG_LIST'));
+  const fields={};
+  const doc={getElementById(k){
+    if(k==='moreGames')return null;
+    return fields[k]??={value:'',getAttribute(){return this.pressed},classList:{toggle(){},add(){}}};
+  }};
+  doc.getElementById('gp-ssr-data').textContent=html.match(/id="gp-ssr-data"[^>]*>(.*?)<\/script>/s)[1];
+  const client=app.slice(0,app.indexOf('function redraw(reset)'))+
+    'return {boot,state,index,gridChooser,read:livePrices,byId, list:function(view,region,saved){'+
+    'dealView=view;state.regionCode=region;state.library=saved;return gameList().map(g=>g.id)}};})()';
+  const ui=new Function('window','document','URLSearchParams','return '+client.trim())({location:{search:''}},doc,URLSearchParams);
+  const list=(view,saved=[],country='IN')=>ui.list(view,country,saved);
+  assert.equal(ui.index.size,0);
+  assert.equal(ui.state.liveCache[ids[0]+':IN'],undefined);
+  assert.ok(ui.boot.gridPrices[ids[0]].steam);
+  assert.deepEqual(list('ending'),[ids[2],ids[1],ids[0]]);
+  assert.equal(ui.boot.gridPrices[ids[0]],null);
+  assert.equal(ui.read(ui.byId.get(ids[0]),region).steam.paidLow,2);
+  assert.deepEqual(list('drops'),[ids[1],ids[0],ids[2],ids[3]]);
+  assert.deepEqual(list('returned'),[ids[0]]);
+  assert.deepEqual(list('wishlist'),[]);
+  assert.deepEqual(list('wishlist',[ids[2]]),[ids[2]]);
+  assert.deepEqual(list('drops',[],'US'),[]);
+  fields.gpStore.value='epic';
+  assert.deepEqual(list('ending'),[]);
+  fields.gpStore.value='';
+  fields.gpMax.value='3';
+  assert.deepEqual(list('drops'),[ids[1],ids[0]]);
+  fields.gpCut.value='75';
+  assert.deepEqual(list('ending'),[]);
+  fields.gpMax.value='';
+  list('');
+  const ps=makeOffer('ps',2,{cut:80}),steam=makeOffer('steam',1,{regular:1,cut:0});
+  assert.equal(ui.gridChooser('')({digital:[steam,ps]},games[0]),ps);
+  assert.equal(ui.gridChooser('steam')({digital:[steam,ps]},games[0]),null);
 });
