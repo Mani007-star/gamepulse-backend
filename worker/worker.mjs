@@ -12,7 +12,7 @@ import {priceInsight,recordedLow,alertState,searchKey,adviceMarkup} from './insi
 import {recordChanges,describeChanges} from './coverage-changes.mjs';
 import {epicListings,epicReviewReason,indiaEpicEdition,indiaProducts} from '../epic-listings.mjs';
 import {steamCorrections,requiresPackage} from '../steam-pricing.mjs';
-import {readStore,storeError} from '../epic-pricing.mjs';
+import {readStore,storeError,reviewedProductId} from '../epic-pricing.mjs';
 import {recoverMarket,steamRecovery,validAlternative} from './store-recovery.mjs';
 import { additions, slugifyTitle } from './catalogue.mjs';
 // GamePulse R12 • one scheduled KV writer, validated regional snapshots and read-only reporting.
@@ -1258,6 +1258,13 @@ function choose(game,region,key,old,o){
   const movement=o.movement??(old?.price===o.price?old?.movement:null);
   return {...o,paidLow,movement,expiresAt:end,regular,historyLow,trackedLow:o.trackedLow??old?.trackedLow??null,cut:regular?Math.round(100*(regular-o.price)/regular):0,currency:region.currency};
 }
+// A confirmed store rejection suppresses older prices and indirect backups
+// for one refresh window. A newer verified purchase can replace it immediately.
+function currentEpicRestriction(g,r,report){
+  const age=Date.now()-Date.parse(report?.verifiedAt);
+  return age>=-300000&&age<900000&&report.country===r.code&&report.epicSlug===g.slug&&
+    !!report.productId&&report.productId===(g.offerId||reviewedProductId(g.slug,r.code));
+}
 function combine(g,r,...sources){
   const row={};
   for(const src of sources){
@@ -1266,6 +1273,9 @@ function combine(g,r,...sources){
       const o=choose(g,r,k,row[k],src[k]);
       if(o)row[k]=o;
     }
+    const denial=src.epicRestriction;
+    if(denial&&currentEpicRestriction(g,r,denial)&&(!row.epicRestriction||
+      Date.parse(denial.verifiedAt)>Date.parse(row.epicRestriction.verifiedAt)))row.epicRestriction=denial;
     const restriction=src.steamRestriction;
     const age=Date.now()-Date.parse(restriction?.verifiedAt);
     if(g.steamAppId && !g.steamPackageId && restriction?.productId===g.steamAppId && restriction.country===r.code &&
@@ -1283,6 +1293,10 @@ function combine(g,r,...sources){
       });
       if(items.length&&(!row.physical||Date.parse(items[0].verifiedAt)>=Date.parse(row.physical[0].verifiedAt)))row.physical=items;
     }
+  }
+  if(row.epicRestriction){
+    if(row.epic?.epicPurchaseVerified&&Date.parse(row.epic.verifiedAt)>Date.parse(row.epicRestriction.verifiedAt))delete row.epicRestriction;
+    else delete row.epic;
   }
   if(row.steamRestriction){
     const t=Date.parse(row.steamRestriction.verifiedAt);
@@ -1332,12 +1346,14 @@ function chooseRelatedEpic(link,region,previous,source){
   if(source.productId!==link.productId&&!(backup&&(source.matchedSteamId||source.title)))return previous;
   return choose(link.game,region,'epic',previous,source);
 }
-function withEpicEdition(g,region,row,map,live){
+function withEpicEdition(g,region,row,map,live,restriction){
   const link=relatedEdition(g,region);
   if(!link||row?.epic)return row;
   const saved=chooseRelatedEpic(link,region,null,map[link.game.id]?.epic);
   const offer=chooseRelatedEpic(link,region,saved,live);
-  if(!offer)return row;
+  const report=restriction||map[link.game.id]?.epicRestriction;
+  if(!offer||report&&currentEpicRestriction(link.game,region,report)&&
+    (!offer.epicPurchaseVerified||Date.parse(offer.verifiedAt)<=Date.parse(report.verifiedAt)))return row;
   // Project a display-only price after validation, outside the snapshot and history.
   return {...row,epicAlternative:{
     title:link.label,price:offer.price,currency:offer.currency,country:region.code,
@@ -1352,14 +1368,14 @@ async function detail(g,r,b,ctx,env,map,steamTask=null){
   if(fresh?.relatedEpic && !chooseRelatedEpic(relatedEdition(g,r),r,null,fresh.relatedEpic))fresh=null;
   if(!fresh){
     const data=await fetchSingleGameDeepLivePrices(g,r,b,ctx,env,null,steamTask);
-    fresh={offers:combine(g,r,data)};
+    fresh={offers:combine(g,r,data),relatedRestriction:data.relatedRestriction};
     if(!fresh.offers.epic && data.relatedEpic){
       fresh.relatedEpic=chooseRelatedEpic(relatedEdition(g,r),r,null,data.relatedEpic);
     }
     await cacheJSON(key,fresh,Object.keys(fresh.offers).length?300:45);
   }
   const catalog=await map;
-  return withEpicEdition(g,r,combine(g,r,catalog[g.id],fresh.offers),catalog,fresh.relatedEpic);
+  return withEpicEdition(g,r,combine(g,r,catalog[g.id],fresh.offers),catalog,fresh.relatedEpic,fresh.relatedRestriction);
 }
 
 // Each country gets a short page cache and a separate last-known-good snapshot.
@@ -1478,15 +1494,7 @@ async function refreshRegion(region,backendUrl,ctx,timeoutMs,env,resultMap,backe
           for (const [slug, entry] of Object.entries(json.bySlug)) {
             const game = GAMES_BY_SLUG.get(slug);
             if (!game || !entry?.stores) continue;
-            const cleanStores = combine(game,region,resultMap[game.id],{steamAlternative:entry.stores.steamAlternative,steamRestriction:entry.stores.steamRestriction});
-            for (const [storeKey, offer] of Object.entries(entry.stores)) {
-              if (shops.includes(storeKey) && validateVerifiedOffer(offer, game, region.currency)) {
-                cleanStores[storeKey] = choose(game,region,storeKey,cleanStores[storeKey],{
-                  ...offer,
-                  verifiedAt: offer.verifiedAt,
-                });
-              }
-            }
+            const cleanStores = combine(game,region,resultMap[game.id],entry.stores);
             if (Object.keys(cleanStores).length) {
               resultMap[game.id] = cleanStores;
             }
@@ -1967,6 +1975,7 @@ async function fetchSingleGameDeepLivePrices(game, region, backendUrl, ctx, env 
       boundedFetch(target.offerId?`${cleanBackend}/api/epic/edition?slug=${encodeURIComponent(game.slug)}&country=${region.code}`:`${cleanBackend}/api/epic/price?q=${encodeURIComponent(target.title)}&country=${region.code}`)
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
+          if(d?.epicRestriction)deep[key==='epic'?'epicRestriction':'relatedRestriction']=d.epicRestriction;
           if (d && d.live && d.verified && typeof d.price === 'number') {
             deep[key] = { epicPurchaseVerified:d.epicPurchaseVerified, epicSlug:d.epicSlug, matchedSteamId:d.matchedSteamId, matchedBy:d.matchedBy, country:d.country, expiresAt:d.expiresAt, title:d.title, subscriptionIncluded:d.subscriptionIncluded, isStandaloneBaseGame:d.isStandaloneBaseGame,
               productId: d.productId,
@@ -2013,8 +2022,9 @@ async function fetchSingleGameDeepLivePrices(game, region, backendUrl, ctx, env 
     }
     if((game.stores.includes('epic')||edition)&&!checked.epic){
       const targets=edition?[...(game.stores.includes('epic')?[game]:[]),edition.game]:[game];
-      fallback.push(readStore(targets,region.code,region.currency,fetch,rejected=>{
-        if(rejected===edition?.game)delete deep.relatedEpic;
+      fallback.push(readStore(targets,region.code,region.currency,fetch,(rejected,report)=>{
+        if(rejected===edition?.game){delete deep.relatedEpic;deep.relatedRestriction=report;}
+        else deep.epicRestriction=report;
       }).then(rows=>{
         for(const offer of rows){
           if(offer.epicSlug===game.slug)deep.epic=offer;
@@ -2649,11 +2659,11 @@ function renderPageShell({
     for(const g of visible){
       const row=ssrLiveMap[g.id];
       if(!row)continue;
-      if(shown.has(g.id)||row.steamRestriction||row.steamAlternative||row.epicAlternative){subset[g.id]=row;continue;}
+      if(shown.has(g.id)||row.steamRestriction||row.epicRestriction||row.steamAlternative||row.epicAlternative){subset[g.id]=row;continue;}
       const prices={};
       for(const k of shops){
         const o=row[k];if(!o?.verified)continue;
-        const fields=[o.price,o.regular,o.cut,o.verifiedAt,o.expiresAt,o.priceType,k==='epic'?o.url:null,o.matchedSteamId,o.psPlatformVersion,o.productId,o.historyLow,o.epicSlug,o.trackedLow,o.paidLow,o.movement];
+        const fields=[o.price,o.regular,o.cut,o.verifiedAt,o.expiresAt,o.priceType,k==='epic'?o.url:null,o.matchedSteamId,o.psPlatformVersion,o.productId,o.historyLow,o.epicSlug,o.trackedLow,o.paidLow,o.movement,o.epicPurchaseVerified];
         while(fields.length&&fields.at(-1)==null)fields.pop();
         prices[k]=fields;
       }
@@ -2738,9 +2748,11 @@ function renderPageShell({
       var step = Number(img.dataset.fbStep || 0);
       var appId = img.dataset.appid || '';
       var title = img.dataset.title || img.alt || 'GamePulse';
+      var header='https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/' + appId + '/header.jpg';
+      if(step===0&&img.src===header)step=1;
       img.dataset.fbStep = String(step + 1);
       if (step === 0 && appId) {
-        img.src = 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/' + appId + '/header.jpg';
+        img.src = header;
         return;
       }
       if (step === 1 && appId) {
@@ -2930,7 +2942,7 @@ function renderPageShell({
           var url=k==='steam'?'https://store.steampowered.com/'+(g.steamPackageId?'sub/'+g.steamPackageId:'app/'+g.steamAppId)+'/':a[6];
           bucket[k]={price:a[0],regular:a[1],cut:a[2],verifiedAt:a[3],expiresAt:a[4],priceType:a[5],
             url:url,matchedSteamId:a[7],psPlatformVersion:a[8],productId:a[9],historyLow:a[10],
-            epicSlug:a[11],trackedLow:a[12],paidLow:a[13],movement:a[14],
+            epicSlug:a[11],trackedLow:a[12],paidLow:a[13],movement:a[14],epicPurchaseVerified:a[15],
             currency:reg.currency,bigId:k==='xbox'?a[9]:null,verified:true};
         });
         boot.gridPrices[g.id]=null;
@@ -3615,6 +3627,14 @@ function renderPageShell({
         var key=game.id+':'+reg.code, bucket=livePrices(game,reg)||(state.liveCache[key]={});
         Object.keys(row||{}).forEach(function(k){
           var o=row[k];
+          if(k==='epicRestriction'&&o?.country===reg.code&&o.epicSlug===game.slug){
+            var checked=Date.parse(o.verifiedAt),age=Date.now()-checked;
+            if(!(age>=-300000&&age<900000)||Date.parse(bucket.epicRestriction?.verifiedAt)>checked)return;
+            if(bucket.epic?.epicPurchaseVerified&&Date.parse(bucket.epic.verifiedAt)>checked)return;
+            delete bucket.epic;
+            bucket.epicRestriction=o;
+            return;
+          }
           if(k==='steamRestriction' && !game.steamPackageId && o?.country===reg.code && o.productId===game.steamAppId){
             var time=Date.parse(o.verifiedAt);
             if(Date.now()-time>=3600000||time>Date.now()+300000||!Number.isFinite(time))return;
@@ -3631,6 +3651,11 @@ function renderPageShell({
           }
           if(k==='physical' && Array.isArray(o)){bucket.physical=o;return;}
           if(['ps','xbox','steam','epic'].indexOf(k)<0 || !validateClientOffer(o,game,reg.currency))return;
+          if(k==='epic'&&bucket.epicRestriction){
+            var rejectedAt=Date.parse(bucket.epicRestriction.verifiedAt);
+            if(Date.now()-rejectedAt<900000&&(!o.epicPurchaseVerified||Date.parse(o.verifiedAt)<=rejectedAt))return;
+            delete bucket.epicRestriction;
+          }
           if(!bucket[k] || Date.parse(o.verifiedAt)>=Date.parse(bucket[k].verifiedAt)){
             var prior=bucket[k];
             bucket[k]=prior?Object.assign({},o,{
@@ -4929,14 +4954,31 @@ export default {
             {headers:{'Cache-Control':'private, no-store','X-Robots-Tag':'noindex'}});
         }
         const offers=sanitizeMap(saved?.offers,region);
-        return Response.json({country:code,build:BUILD_VERSION,snapshotBuild:saved?.status?.build||null,
+        const valid=Object.values(offers);
+        const snapshot={country:code,build:BUILD_VERSION,snapshotBuild:saved?.status?.build||null,
+          savedAt:saved?.status?.time||null,covered:valid.filter(hasOffer).length,
+          stores:Object.fromEntries(shops.map(k=>[k,valid.filter(row=>row[k]).length]))};
+        const statusHeaders={headers:{'Cache-Control':'private, no-store','X-Robots-Tag':'noindex'}};
+        if(url.searchParams.get('summary')==='1'){
+          const games=CATALOG.filter(g=>g.recent);
+          const stats={total:games.length,covered:0,steam:0,regionRestricted:0,unlisted:0,awaitingSteam:0};
+          for(const game of games){
+            const row=offers[game.id];
+            if(hasOffer(row))stats.covered++;
+            if(row?.steam)stats.steam++;
+            else if(row?.steamRestriction?.reason==='unlisted')stats.unlisted++;
+            else if(row?.steamRestriction)stats.regionRestricted++;
+            else stats.awaitingSteam++;
+          }
+          return Response.json({...snapshot,total:CATALOG.length,newGames:stats},statusHeaders);
+        }
+        return Response.json({...snapshot,
           changes:describeChanges(saved?.changes?.at(-1),GAMES_BY_SLUG),
-          recovery:saved?.status?.recovery||null,savedAt:saved?.status?.time||null,covered:Object.values(offers).filter(hasOffer).length,
+          recovery:saved?.status?.recovery||null,
           uncovered:saved?.offers?CATALOG.filter(g=>!hasOffer(offers[g.id])).map(g=>({
             title:g.title,steam:offers[g.id]?.steamRestriction?.reason || (offers[g.id]?.steamRestriction?'region_restricted':g.steamAppId?'unverified':undefined)
           })):null,
-          stores:Object.fromEntries(shops.map(k=>[k,Object.values(offers).filter(row=>row[k]).length])),
-          complete:completeCatalogue(offers)},{headers:{'Cache-Control':'private, no-store','X-Robots-Tag':'noindex'}});
+          complete:completeCatalogue(offers)},statusHeaders);
       }
       if(cleanPath.startsWith('/edge-api/')){
         const single=cleanPath==='/edge-api/detail';

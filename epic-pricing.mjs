@@ -92,6 +92,10 @@ export function storeQuote(entry, elements, country, currency, now=Date.now()) {
   };
 }
 
+export function reviewedProductId(slug,country){
+  return (country==='IN'&&indiaProducts.get(slug))||epicListings.get(slug)?.offerId;
+}
+
 export async function readStore(entries,country,currency,request=fetch,onRejected=()=>{}) {
   const response=await request(storeURL(entries,country),{signal:AbortSignal.timeout(4500)});
   if(!response.ok) throw Object.assign(new Error('Epic store request failed'),{status:response.status});
@@ -101,9 +105,13 @@ export async function readStore(entries,country,currency,request=fetch,onRejecte
     const elements=catalog['g'+i]?.elements;
     const quote=storeQuote(entry,elements,country,currency);
     // A rejected exact product must not be resurrected by a backup list price.
-    const reviewedId=entry.offerId||epicListings.get(entry.slug)?.offerId;
-    if(!quote && reviewedId && Array.isArray(elements) && elements.some(o=>o?.id===reviewedId))
-      onRejected(entry);
+    const productId=entry.offerId||reviewedProductId(entry.slug,country);
+    const item=productId&&Array.isArray(elements)&&elements.find(o=>o?.id===productId);
+    // A timeout, empty search or missing regional price is not a rejection.
+    if(!quote && item && (entry.offerId || item.isCodeRedemptionOnly===true ||
+      (item.status && item.status!=='ACTIVE') || Date.parse(item.effectiveDate)>Date.now() ||
+      Date.parse(item.expiryDate)<=Date.now() || ['DLC','ADD_ON','DEMO'].includes(item.offerType)))
+      onRejected(entry,{country,epicSlug:entry.slug,productId,verifiedAt:new Date().toISOString()});
     return quote;
   }).filter(Boolean);
 }
@@ -123,9 +131,9 @@ export function createStoreCache(getCurrency, request=fetch) {
     const currency=getCurrency(country);
     if(!currency)return;
     try {
-      const rows=await readStore(entries,country,currency,request,entry=>{
+      const rows=await readStore(entries,country,currency,request,(entry,report)=>{
         markets.get(country)?.delete(entry.slug);
-        rejected.set(country+':'+entry.slug,Date.now()+900000);
+        rejected.set(country+':'+entry.slug,report);
       });
       if(!markets.has(country))markets.set(country,new Map());
       for(const row of rows){
@@ -164,7 +172,11 @@ export function createStoreCache(getCurrency, request=fetch) {
       nextRun.set(country,Date.now()+180000);
     });
   }
-  return {get,detail,refresh,rejected:(country,slug)=>Date.now()<rejected.get(country+':'+slug),diagnostics:country=>results.get(country)||null};
+  function restriction(country,slug){
+    const report=rejected.get(country+':'+slug);
+    if(report&&Date.now()-Date.parse(report.verifiedAt)<900000)return report;
+  }
+  return {get,detail,refresh,restriction,rejected:(country,slug)=>!!restriction(country,slug),diagnostics:country=>results.get(country)||null};
 }
 
 export function storeError(error){

@@ -234,3 +234,89 @@ test('the rendered catalogue lazily opens regional prices and ranks actual store
   assert.equal(ui.gridChooser('')({digital:[steam,ps]},games[0]),ps);
   assert.equal(ui.gridChooser('steam')({digital:[steam,ps]},games[0]),null);
 });
+
+test('an exact Epic rejection clears a prior backup, while an outage or incomplete result preserves it',async t=>{
+  const slug='slay-the-princess-the-pristine-cut',id='aaa-1989270',listing=epicListings.get(slug);
+  const productId=listing.offerId;
+  const saved={productId:'11111111-2222-3333-4444-555555555555',epicSlug:slug,matchedSteamId:'1989270',
+    verified:true,country:'IN',currency:'INR',price:5,verifiedAt:stamp(Date.now()-hour),url:listing.url};
+  let result=null,report,observed;
+  const env={GAMEPULSE_PRICES:{get:async k=>k==='gp9:catalog:IN'?{offers:{[id]:{epic:saved,epicRestriction:observed}}}:null}};
+  const ctx={waitUntil:p=>p.catch(()=>{})};
+  globalThis.caches={default:{match:async()=>null,put:async()=>{}}};
+  t.mock.method(globalThis,'fetch',async target=>{
+    const url=new URL(target);
+    if(url.pathname==='/api/epic/price'&&report)return Response.json({verified:false,epicRestriction:report});
+    if(url.hostname==='store.epicgames.com'&&result)return Response.json({data:{Catalog:{g0:{elements:[result]}}}});
+    return new Response(null,{status:403});
+  });
+  const read=async()=> (await (await worker.fetch(
+    new Request('https://example.org/edge-api/detail?country=IN&slug='+slug),env,ctx)).json()).offers;
+  assert.equal((await read()).epic.price,5);
+  result={id:productId,status:'ACTIVE'};
+  assert.equal((await read()).epic.price,5);
+  result={id:'different-product',isCodeRedemptionOnly:true};
+  assert.equal((await read()).epic.price,5);
+  result={id:productId,isCodeRedemptionOnly:true};
+  const denied=await read();
+  assert.equal(denied.epic,undefined);
+  assert.equal(denied.epicRestriction.productId,productId);
+  result=null;
+  report=denied.epicRestriction;
+  assert.equal((await read()).epic,undefined);
+  report=null;
+  for(const delta of [{country:'US'},{epicSlug:'another'},{productId:'another'},{verifiedAt:stamp(Date.now()-hour)}]){
+    observed={...denied.epicRestriction,...delta};
+    assert.equal((await read()).epic.price,5);
+  }
+  observed={...denied.epicRestriction,verifiedAt:stamp(Date.now()-60000)};
+  assert.equal((await read()).epic,undefined);
+  result={id:productId,status:'ACTIVE',isCodeRedemptionOnly:false,offerType:'BASE_GAME',title:listing.title,
+    effectiveDate:'2020-01-01',categories:[{path:'games'}],productSlug:listing.page,
+    price:{totalPrice:{currencyCode:'INR',discountPrice:400,originalPrice:400,currencyInfo:{decimals:2}}}};
+  const restored=await read();
+  assert.equal(restored.epic.price,4);
+  assert.equal(restored.epicRestriction,undefined);
+});
+
+test('a refresh records store-specific changes once, keeps free history, and never treats a giveaway as a paid target',async t=>{
+  const g=releases[0],id='aaa-'+g.steamAppId,key=id+':steam',t0=Date.now();
+  const saved={'gp9:catalog:IN':{
+    offers:{[id]:{steam:{verified:true,verifiedAt:stamp(t0-hour),currency:'INR',country:'IN',
+      url:'https://store.steampowered.com/app/'+g.steamAppId+'/',productId:g.steamAppId,price:3,regular:9}}},
+    history:{[key]:[[t0-4*hour,0],[t0-3*hour,3],[t0-2*hour,6]]}}};
+  const env={GAMEPULSE_PRICES:{get:async k=>structuredClone(saved[k]),put:async(k,v)=>{saved[k]=JSON.parse(v)}}};
+  globalThis.caches={default:{match:async()=>null,put:async()=>{}}};
+  t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:503}));
+  for(let i=0;i<2;i++){
+    await worker.scheduled({},env,{waitUntil:p=>p.catch(()=>{})});
+    const snapshot=saved['gp9:catalog:IN'];
+    assert.equal(snapshot.status.build,'r26');
+    assert.equal(snapshot.history[key].length,4);
+    const o=snapshot.offers[id].steam;
+    assert.equal(o.paidLow,3);
+    assert.deepEqual(o.movement,{at:t0-hour,from:6,to:3,returned:true});
+    assert.equal(paidTarget([{...o,id:'steam'}],['steam']).value,3);
+  }
+});
+
+test('short regional status separates new game coverage, Steam restrictions and pending prices',async t=>{
+  const offers={},savedAt=now();
+  for(const [i,g] of releases.slice(0,4).entries()){
+    const row={country:'IN',verifiedAt:savedAt,productId:g.steamAppId};
+    offers['aaa-'+g.steamAppId]=i<2?{steam:{...row,verified:true,price:1,currency:i===0?'INR':'USD',
+      url:'https://store.steampowered.com/app/'+g.steamAppId+'/'}}:
+      {steamRestriction:{...row,reason:i===2?'unlisted':'region_restricted'}};
+  }
+  const env={GAMEPULSE_PRICES:{get:async k=>k==='gp9:catalog:IN'?{offers,status:{build:'r26',time:savedAt}}:null}};
+  t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:503}));
+  const status=async query=>(await worker.fetch(new Request('https://example.org/edge-api/status?country=IN'+query),env,{})).json();
+  const short=await status('&summary=1'),full=await status('');
+  assert.deepEqual(short.newGames,{total:500,covered:1,steam:1,regionRestricted:1,unlisted:1,awaitingSteam:497});
+  assert.equal(short.total,1500);
+  assert.equal(short.covered,full.covered);
+  assert.equal(short.savedAt,savedAt);
+  assert.deepEqual(short.stores,full.stores);
+  assert.equal(short.uncovered,undefined);
+  assert.equal(full.uncovered.length,1499);
+});

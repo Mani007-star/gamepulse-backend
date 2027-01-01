@@ -2584,6 +2584,16 @@ function regionalEpicQuote(entry,match,country){
     priceType:match.price.amount===0?(match.end?'giveaway':'free_to_play'):match.cut?'discounted':'standard',
     verifiedAt:match.verifiedAt,expiresAt:match.end?new Date(match.end).toISOString():null};
 }
+// The catalogue and detail page use the same fallback order. Never reset the
+// timestamp on a cached price, even when a direct Epic request is blocked.
+function epicBackupPrice(entry,country,cached,match){
+  if(!entry||epicReviewReason(entry.slug,country))return;
+  const backup=regionalEpicQuote(entry,match,country);
+  if(usablePrice(cached)&&cached.epicSlug===entry.slug&&cached.country===country&&
+    cached.currency===PS_LOCALE_MAP[country].currency&&
+    (!backup||Date.parse(cached.verifiedAt)>Date.parse(backup.verifiedAt)))return cached;
+  return backup;
+}
 // Editions without their own catalogue entry stay out of the main offer cache.
 // Require a shop-16 lookup for this exact Epic offer, never a Steam ID or a fuzzy title.
 async function editionBackup(edition) {
@@ -2632,17 +2642,17 @@ app.get('/api/epic/price', async (req, res) => {
       const rejectedReason=epicReviewReason(regEntry.slug,country)||
         (epicStore.rejected(country,regEntry.slug)?'purchase_unconfirmed':null);
       if(rejectedReason){
-        return res.json({live:false,verified:false,priceStatus:'unverified',country,rejectedReason});
+        return res.json({live:false,verified:false,priceStatus:'unverified',country,rejectedReason,
+          epicRestriction:epicStore.restriction(country,regEntry.slug)});
       }
     }
     const cacheKey = `epic_price_v8:${country}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
-    if (usablePrice(cached)&&(!regEntry||cached.epicSlug===regEntry.slug))return res.json(cached);
-    if(regEntry?.steamAppId){
-      const match=regionalMatches(getCached('epic-offers13:'+country),PS_LOCALE_MAP[country].currency).get(String(regEntry.steamAppId));
-      const quote=regionalEpicQuote(regEntry,match,country);
+    if(regEntry){
+      const match=regEntry.steamAppId&&regionalMatches(getCached('epic-offers13:'+country),PS_LOCALE_MAP[country].currency).get(String(regEntry.steamAppId));
+      const quote=epicBackupPrice(regEntry,country,cached,match);
       if(quote)return res.json(quote);
-    }
+    }else if(usablePrice(cached))return res.json(cached);
     if(!ITAD_API_KEY || Date.now()<epicPause)return res.json({live:false,verified:false,priceStatus:'unverified'});
 
     // Compare the catalogue title and reviewed Epic name in a single price request.
@@ -4126,12 +4136,11 @@ app.get('/api/catalog/live-prices', async (req, res) => {
       const direct=epicStore.get(country,entry.slug);
       const cachedEpic=getCached(`epic_price_v8:${country}:${entry.title.toLowerCase()}`);
       const match=bySteamId.get(String(entry.steamAppId));
-      const epicBlocked=epicStore.rejected(country,entry.slug);
+      const epicBlocked=epicStore.restriction(country,entry.slug);
       if(direct)stores.epic=direct;
-      else if(!epicBlocked){
-        const backup=regionalEpicQuote(entry,match,country);
-        const cached=!epicReviewReason(entry.slug,country)&&usablePrice(cachedEpic)&&cachedEpic.epicSlug===entry.slug ? cachedEpic : null;
-        const offer=cached&&(!backup||Date.parse(cached.verifiedAt)>Date.parse(backup.verifiedAt))?cached:backup;
+      else if(epicBlocked)stores.epicRestriction=epicBlocked;
+      else{
+        const offer=epicBackupPrice(entry,country,cachedEpic,match);
         if(offer)stores.epic=offer;
       }
       const prev=previous.get(entry.slug)||{};

@@ -62,7 +62,9 @@ export async function recoverMarket(catalog,map,region,previous,merge,request=fe
       info.next=(eligible.indexOf(group.at(-1))+1)%eligible.length;
       try{
         const steam=store==='steam'?await steamRecovery(group,region,request):{};
-        const epic=store==='epic'?await readStore(group,region.code,region.currency,request):[];
+        const epic=store==='epic'?await readStore(group,region.code,region.currency,request,(g,epicRestriction)=>{
+          map[g.id]=merge(g,region,map[g.id],{epicRestriction});
+        }):[];
         for(const g of group){
           const quote=epic.find(o=>o.epicSlug===g.slug);
           const row=quote?{epic:quote}:steam[g.steamAppId];
