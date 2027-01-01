@@ -44,13 +44,12 @@ function paintLibrary(){
   if(root.hidden){catalogue.hidden=false;return}
   var saved=state.library.map(function(id){return byId.get(id)}).filter(Boolean);
   var sale=saved.filter(function(game){
-    var o=computeOffers(game).best;
-    return o.verified&&o.cut>0;
+    return !!dealOffer(computeOffers(game).digital,'','',true);
   });
   var reg=getRegion(),hits=0;
   var alerts=state.alerts.map(function(a){
     var game=byId.get(a.gameId);
-    var best=game?computeOffers(game).best:null;
+    var best=game?watchOffer(a,computeOffers(game).digital):null;
     var status=alertState(a,reg,best);
     if(status==='reached')hits++;
     return {a:a,game:game,best:best,status:status};
@@ -93,7 +92,7 @@ function paintLibrary(){
     var gap=other||waiting?'':hit?'Target reached':formatMoney(best.price-a.target,reg)+' above target';
     return '<section class="watch-card'+(hit?' reached':'')+'">'+
       (game?'<img loading="lazy" alt="" src="'+esc(game.artworkUrl)+'" data-appid="'+esc(game.steamAppId||'')+'" data-title="'+esc(game.title)+'" onerror="window.__gpImgFallback(this)">':'')+
-      '<div><a href="'+href+'">'+esc(a.title)+'</a><small>'+esc(current)+'</small></div>'+
+      '<div><a href="'+href+'">'+esc(a.title)+'</a><small>'+esc(watchLabel(a.stores)+' · '+current)+'</small></div>'+
       '<div><strong>Target '+esc(target)+'</strong><small>'+esc(gap)+'</small></div>'+
       '<div class="watch-actions">'+(game&&!other?'<button type="button" data-target-game="'+esc(game.id)+'">Edit alert</button>':'')+
       '<button type="button" aria-label="Remove alert for '+esc(a.title)+'" data-del-alert="'+esc(a.id)+'">'+gpIcon('close',17)+'</button></div></section>';

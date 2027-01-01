@@ -42,11 +42,18 @@ export async function recoverMarket(catalog,map,region,previous,merge,request=fe
     const eligible=catalog.filter(g=>store==='steam'?g.steamAppId:g.stores.includes('epic'));
     const start=previous?.[store]?.next||0;
     const limit=store==='steam'?40:batchSize*4;
-    const selected=eligible.slice(start).concat(eligible.slice(0,start)).filter(g=>{
+    const pending=eligible.slice(start).concat(eligible.slice(0,start)).filter(g=>{
       const row=map[g.id];
       const offer=row?.[store]||(store==='steam'&&(row?.steamAlternative||row?.steamRestriction));
       return !offer||Date.now()-Date.parse(offer.verifiedAt)>=3600000;
-    }).slice(0,limit);
+    });
+    // Leave room in the same single Steam call for missing visibility records.
+    // Keep at least 30 rolling slots, even when hundreds of titles are new.
+    const priority=store==='steam' && pending.length>limit ? pending.filter(g=>{
+      const row=map[g.id];
+      return !row?.steam&&!row?.steamAlternative&&!row?.steamRestriction;
+    }).slice(0,10) : [];
+    const selected=priority.concat(pending.filter(g=>!priority.includes(g))).slice(0,limit);
     const info=stats[store]={requested:0,matched:0,next:start};
     const size=store==='steam'?40:batchSize;
     for(let i=0;i<selected.length;i+=size){
@@ -55,7 +62,9 @@ export async function recoverMarket(catalog,map,region,previous,merge,request=fe
       info.next=(eligible.indexOf(group.at(-1))+1)%eligible.length;
       try{
         const steam=store==='steam'?await steamRecovery(group,region,request):{};
-        const epic=store==='epic'?await readStore(group,region.code,region.currency,request):[];
+        const epic=store==='epic'?await readStore(group,region.code,region.currency,request,(g,epicRestriction)=>{
+          map[g.id]=merge(g,region,map[g.id],{epicRestriction});
+        }):[];
         for(const g of group){
           const quote=epic.find(o=>o.epicSlug===g.slug);
           const row=quote?{epic:quote}:steam[g.steamAppId];

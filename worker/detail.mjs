@@ -24,7 +24,7 @@ export function digitalPanel(offers,region,money,esc,time,mark) {
     const status=o.verified?o.priceType==='preorder'?'Pre-order':'Verified':other||o.editionName?'Other edition':
       o.unlisted?'Unlisted':o.restricted?'Region restricted':'Unverified';
     const message=other?other.title+' '+money(other.price,region):o.editionName?'Check '+o.editionName+' on Epic':
-      o.unlisted?'Unlisted on Steam':o.restricted?'Unavailable in this region':o.id==='steam'?'Check price on Steam':
+      o.unlisted?'Unlisted on Steam':o.restricted?'Unavailable in this region'+(region.code?' ('+region.code+')':''):o.id==='steam'?'Check price on Steam':
       o.id==='epic'?'Check price on Epic':'Price unavailable';
     const stamp=o.verified?o.verifiedAt:other?.verifiedAt;
     const link=other?.url||o.url;
@@ -51,7 +51,20 @@ export function digitalPanel(offers,region,money,esc,time,mark) {
 
 export function alertControls(hasGame,hasAlert,target,region,esc,mark) {
   return '<button id="modalSaveLibBtn" type="button" aria-pressed="'+hasGame+'">'+mark('bookmark',18)+(hasGame?'Saved':'Save game')+'</button>'+
-    '<form class="lab-target">'+mark('bell',17)+'<label for="modalAlertTarget">Alert at '+esc(region.symbol)+'</label>'+
-    '<input id="modalAlertTarget" type="number" required aria-label="Alert target in '+esc(region.currency)+'" placeholder="Target" min="0" step="any" inputmode="decimal" enterkeyhint="done" value="'+esc(String(target))+'">'+
-    '<button id="modalSetAlertBtn" type="submit" aria-live="polite">'+(hasAlert?'Update alert':'Set alert')+'</button></form>';
+    '<button type="button" class="lab-alert watch-toggle" aria-controls="watchOptions">'+mark('bell',18)+
+      '<span>'+(hasAlert?'Edit alert':'Set alert')+'</span></button>'+
+    '<form class="lab-target">'+
+      '<h3>'+mark('bell',23)+'<span data-watch-title>'+(hasAlert?'Edit price alert':'Set price alert')+'</span></h3>'+
+      '<fieldset><legend>Choose where you want to buy.</legend>'+
+      '<div class="watch-presets">'+[['all','All stores'],['pc','PC only'],['console','Consoles']].map(([key,name])=>
+        '<button type="button" data-watch-set="'+key+'">'+name+'</button>').join('')+'</div>'+
+      '<div data-watch-options></div></fieldset>'+
+      '<label for="modalAlertTarget">Target price</label>'+
+      '<div class="watch-input"><b>'+esc(region.symbol)+'</b>'+
+      '<input id="modalAlertTarget" type="number" required aria-label="Alert target in '+esc(region.currency)+'" placeholder="Enter amount" min="0" step="any" inputmode="decimal" enterkeyhint="done" value="'+esc(String(target))+'">'+
+      '<span>'+esc(region.currency)+'</span></div>'+
+      '<button data-watch-low type="button" hidden></button>'+
+      '<p aria-live="polite" data-watch-summary></p>'+
+      '<button id="modalSetAlertBtn" type="submit" aria-live="polite">'+(hasAlert?'Update alert':'Set alert')+'</button>'+
+      '<small>Saved in this browser · Checked while GamePulse is open</small></form>';
 }

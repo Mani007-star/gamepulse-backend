@@ -77,9 +77,9 @@ test('production shell loads one feature image, provides valid local assets and 
   const html=await (await worker.fetch(new Request('https://example.com/'),{}, {waitUntil:p=>p.catch(()=>{})})).text();
   const boot=JSON.parse(html.match(/id="gp-ssr-data"[^>]*>(.*?)<\/script>/s)[1]);
   const slides=JSON.parse(html.match(/id="gpSlides">(.*?)<\/script>/s)[1]);
-  assert.equal(boot.buildVersion,'r25');
-  assert.equal(new Set(boot.gridIds).size,1000);
-  assert.equal(boot.gridIds.length,1000);
+  assert.equal(boot.buildVersion,'r26');
+  assert.equal(new Set(boot.gridIds).size,1500);
+  assert.equal(boot.gridIds.length,1500);
   assert.deepEqual(new Set(boot.gridIds),new Set(boot.catalog.map(g=>g.id)));
   const get=slug=>boot.catalog.find(g=>g.slug===slug);
   assert.equal(get('forza-horizon-6').psConceptId,'10016335');

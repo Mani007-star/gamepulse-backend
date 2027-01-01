@@ -5,6 +5,8 @@ const fields = 'id title status effectiveDate expiryDate isCodeRedemptionOnly of
 // Shorter searches work around punctuation and storefront naming differences.
 // They only affect search terms. The returned offer still needs an exact match.
 const searchTerms = new Map([
+  ['Slay the Princess — The Pristine Cut','Slay the Princess'],
+  ['Just Cause 4 Reloaded','Just Cause 4'],
   ['The Crew Motorfest','Motorfest'],
   ['FOR HONOR','For Honor Standard'],
   ['Dying Light 2 Stay Human - Reloaded Edition','Dying Light 2'],
@@ -44,6 +46,13 @@ export function storeQuote(entry, elements, country, currency, now=Date.now()) {
       titleKey(g.title)===titleKey(entry.title);
     if (!g?.id || !(g.offerType==='BASE_GAME'||exactEdition) || !g.categories?.some(c=>c.path==='games') ||
         g.categories.some(c=>/addons|dlc|demo|bundle|trial/i.test(c.path))) return false;
+    if(entry.slug==='slay-the-princess-the-pristine-cut'||entry.slug==='just-cause-4-reloaded'){
+      // Product pages confirm the exact edition even when Epic shortens its search title.
+      const listing=epicListings.get(entry.slug);
+      const page=(g.offerMappings?.[0]?.pageSlug||g.productSlug||'').replace(/\/home$/,'');
+      return g.id===listing.offerId && page===listing.page &&
+        [listing.title,entry.title].some(t=>titleKey(g.title)===titleKey(t));
+    }
     if(entry.slug==='for-honor'||entry.slug==='the-crew-motorfest'){
       const listing=epicListings.get(entry.slug);
       return g.id===listing.offerId && titleKey(g.title)===titleKey(listing.title);
@@ -83,6 +92,10 @@ export function storeQuote(entry, elements, country, currency, now=Date.now()) {
   };
 }
 
+export function reviewedProductId(slug,country){
+  return (country==='IN'&&indiaProducts.get(slug))||epicListings.get(slug)?.offerId;
+}
+
 export async function readStore(entries,country,currency,request=fetch,onRejected=()=>{}) {
   const response=await request(storeURL(entries,country),{signal:AbortSignal.timeout(4500)});
   if(!response.ok) throw Object.assign(new Error('Epic store request failed'),{status:response.status});
@@ -92,8 +105,13 @@ export async function readStore(entries,country,currency,request=fetch,onRejecte
     const elements=catalog['g'+i]?.elements;
     const quote=storeQuote(entry,elements,country,currency);
     // A rejected exact product must not be resurrected by a backup list price.
-    if(!quote && entry.offerId && Array.isArray(elements) && elements.some(o=>o?.id===entry.offerId))
-      onRejected(entry);
+    const productId=entry.offerId||reviewedProductId(entry.slug,country);
+    const item=productId&&Array.isArray(elements)&&elements.find(o=>o?.id===productId);
+    // A timeout, empty search or missing regional price is not a rejection.
+    if(!quote && item && (entry.offerId || item.isCodeRedemptionOnly===true ||
+      (item.status && item.status!=='ACTIVE') || Date.parse(item.effectiveDate)>Date.now() ||
+      Date.parse(item.expiryDate)<=Date.now() || ['DLC','ADD_ON','DEMO'].includes(item.offerType)))
+      onRejected(entry,{country,epicSlug:entry.slug,productId,verifiedAt:new Date().toISOString()});
     return quote;
   }).filter(Boolean);
 }
@@ -113,9 +131,9 @@ export function createStoreCache(getCurrency, request=fetch) {
     const currency=getCurrency(country);
     if(!currency)return;
     try {
-      const rows=await readStore(entries,country,currency,request,entry=>{
+      const rows=await readStore(entries,country,currency,request,(entry,report)=>{
         markets.get(country)?.delete(entry.slug);
-        rejected.set(country+':'+entry.slug,Date.now()+900000);
+        rejected.set(country+':'+entry.slug,report);
       });
       if(!markets.has(country))markets.set(country,new Map());
       for(const row of rows){
@@ -154,7 +172,11 @@ export function createStoreCache(getCurrency, request=fetch) {
       nextRun.set(country,Date.now()+180000);
     });
   }
-  return {get,detail,refresh,rejected:(country,slug)=>Date.now()<rejected.get(country+':'+slug),diagnostics:country=>results.get(country)||null};
+  function restriction(country,slug){
+    const report=rejected.get(country+':'+slug);
+    if(report&&Date.now()-Date.parse(report.verifiedAt)<900000)return report;
+  }
+  return {get,detail,refresh,restriction,rejected:(country,slug)=>!!restriction(country,slug),diagnostics:country=>results.get(country)||null};
 }
 
 export function storeError(error){

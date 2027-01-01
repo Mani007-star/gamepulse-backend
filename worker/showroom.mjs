@@ -1,5 +1,7 @@
 import { icon, sortControl } from './navigation.mjs';
+import { dealViews,dealClient } from './deal-views.mjs';
 import { libraryClient } from './library.mjs';
+import { watchClient } from './watch.mjs';
 import { pricePanel } from './spotlight.mjs';
 
 const filters=`<div class="gp-filters" role="group" aria-label="Filter games">
@@ -14,7 +16,7 @@ const filters=`<div class="gp-filters" role="group" aria-label="Filter games">
 </div>`;
 
 export function catalogueTools(size, region, deals=false) {
-  return `<div class="gp-catalogue-bar">
+  return `${dealViews(icon)}<div class="gp-catalogue-bar">
     <h2 class="gp-trending">${icon('trending',27)}<span>${deals?'Browse deals':'Trending now'}</span></h2>
     <span class="gp-total" aria-live="polite">${size.toLocaleString('en-US')} games tracked</span>
     <div class="gp-quick" role="group" aria-label="Quick filters">
@@ -34,6 +36,8 @@ export function catalogueTools(size, region, deals=false) {
 export const client=String.raw`
 var gpIcon=${icon.toString()}, makePanel=${pricePanel.toString()};
 var updateFeaturePrice=function(){};
+${watchClient}
+${dealClient}
 ${libraryClient}
 
 function initShowcase(){
@@ -136,10 +140,20 @@ function initBrowse(){
   btn.onclick=function(){
     toggle(panel.hidden);
     if(!panel.hidden){
+      panel.scrollTop=0;
       var first=Array.from(panel.querySelectorAll('a,button')).find(function(el){return el.offsetWidth});
       first?.focus({preventScroll:true});
     }
   };
+  panel.addEventListener('keydown',function(e){
+    if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+    var items=Array.from(panel.querySelectorAll('a,button')).filter(function(item){return item.offsetWidth});
+    if(!items.length)return;
+    e.preventDefault();
+    var pos=e.key==='Home'?0:e.key==='End'?items.length-1:
+      (items.indexOf(document.activeElement)+(e.key==='ArrowDown'?1:-1)+items.length)%items.length;
+    items[pos].focus();
+  });
   panel.querySelector('[data-account]').onclick=function(){toggle(false);dom.authBtn.click()};
   document.addEventListener('click',function(e){if(!btn.contains(e.target)&&!panel.contains(e.target))toggle(false)});
   document.addEventListener('focusin',function(e){if(!panel.hidden&&!btn.contains(e.target)&&!panel.contains(e.target))toggle(false)});
@@ -178,12 +192,13 @@ function toggleSaved(game){
   var index=state.library.indexOf(game.id);
   if(index===-1)state.library.push(game.id);else state.library.splice(index,1);
   safeStoreSet('gp_library_v8',JSON.stringify(state.library));
-  if(gridHost&&state.showingLibrary)redraw(false);
+  if(gridHost&&(state.showingLibrary||dealView==='wishlist'))redraw(false);
   else if(gridHost)syncBookmark(gridNodes.get(game.id)?.querySelector('[data-bookmark]'),game);
   updateCounters();
 }
 
 function resetFilters(){
+  dealView='';
   collectionFilter.value=storeFilter.value=genreFilter.value=cutFilter.value=maxFilter.value='';
   lowFilter.setAttribute('aria-pressed','false');
 }
@@ -191,9 +206,11 @@ function syncTools(list, filtered){
   if(!storeFilter)return;
   var deals=boot.initialRoutePath==='/deals',all=params.get('view')==='all',heading=document.querySelector('.gp-trending');
   var library=state.showingLibrary;
+  paintDealViews();
   document.getElementById('ssrMainContainer').classList.toggle('gp-filtered',!!gridQuery||library||all);
   heading.lastChild.textContent=gridQuery?'Search results':library?(libraryMode==='sale'?'On sale':'Saved games'):
     collectionFilter.value==='added'?'Just added':collectionFilter.value==='picks'?'Deal picks':filtered?'Matching games':deals?'Browse deals':all?'All games':'Trending now';
+  if(dealView&&!gridQuery&&!library)heading.lastChild.textContent=dealViewsList.find(function(r){return r[0]===dealView})[2];
   var total=heading.nextElementSibling;
   total.textContent=filtered?list.length.toLocaleString('en-US')+(list.length===1?' game':' games'):boot.gridIds.length.toLocaleString('en-US')+' games tracked';
   total.classList.toggle('is-result',filtered||all||deals);
@@ -272,7 +289,7 @@ function buildIndex(){
   });
 }
 function filterActive(){
-  return !!(storeFilter&&(collectionFilter.value||storeFilter.value||genreFilter.value||cutFilter.value||maxFilter.value||lowFilter.getAttribute('aria-pressed')==='true'));
+  return !!(storeFilter&&(dealView||collectionFilter.value||storeFilter.value||genreFilter.value||cutFilter.value||maxFilter.value||lowFilter.getAttribute('aria-pressed')==='true'));
 }
 function scheduleDraw(){
   cancelAnimationFrame(lastFilterFrame);
@@ -280,7 +297,7 @@ function scheduleDraw(){
 }
 function initFilters(){
   if(!storeFilter)return;
-  setupCatalogue();bindLibrary();
+  setupCatalogue();bindLibrary();initDealViews();paintDealViews();
   if(dom.liveSearchSection)document.getElementById('ssrMainContainer').after(dom.liveSearchSection);
   document.getElementById('gpCurrency').textContent=getRegion().symbol;
   [collectionFilter,storeFilter,genreFilter,cutFilter].forEach(function(el){el.onchange=scheduleDraw});
@@ -291,45 +308,70 @@ function initFilters(){
     redraw(true);collectionFilter.focus();
   };
 }
+// Pick a single store that satisfies every active condition. In particular,
+// don't show a cheaper full-price store on a card matched by a different sale.
+function gridChooser(focus){
+  var cut=Number(cutFilter?.value||0),low=lowFilter?.getAttribute('aria-pressed')==='true';
+  var max=maxFilter&&maxFilter.value!==''?Math.max(0,Number(maxFilter.value)):Infinity;
+  var picks=collectionFilter?.value==='picks';
+  var sale=!!dealView||boot.initialRoutePath==='/deals'||state.showingLibrary&&libraryMode==='sale';
+  var constrained=!!(cut||low||picks||max!==Infinity);
+  if(!sale&&!constrained&&!storeFilter?.value)return null;
+  var saved=dealView==='wishlist'?new Set(state.library):null,now=Date.now();
+  function allowed(o){
+    if(!o.verified||o.price>max||(o.cut||0)<cut)return false;
+    if(!low&&!picks)return true;
+    var insight=priceInsight(o);
+    if(low&&!insight?.low)return false;
+    return !picks||!!(insight&&!insight.gap&&(insight.low||o.price*2<=o.regular));
+  }
+  return function(m,g){
+    var eligible=constrained?m.digital.filter(allowed):m.digital;
+    if(sale)return dealOffer(eligible,dealView,focus,saved?.has(g.id),now);
+    return eligible.reduce(function(best,o){
+      return o.verified&&(!focus||o.id===focus)&&(!best||o.price<best.price)?o:best;
+    },null);
+  };
+}
 function gameList(){
   var query=searchKey(gridQuery),words=query.split(' ').filter(Boolean);
-  var focus=storeFocusKey(),genre=searchKey(genreFilter?.value),cut=Number(cutFilter?.value||0);
-  var max=maxFilter&&maxFilter.value!==''?Math.max(0,Number(maxFilter.value)):Infinity;
-  var low=lowFilter?.getAttribute('aria-pressed')==='true';
+  var focus=storeFocusKey(),genre=searchKey(genreFilter?.value),choose=gridChooser(focus);
   var picks=collectionFilter?.value==='picks',added=collectionFilter?.value==='added';
-  var onlySales=state.showingLibrary&&libraryMode==='sale';
-  var deals=boot.initialRoutePath==='/deals';
-  var priced=picks||cut||low||max!==Infinity||!!storeFilter?.value||onlySales||deals;
+  if((query||genre)&&!index.size)buildIndex();
+  var saved=state.showingLibrary?new Set(state.library):null;
+  var initials=query.replaceAll(' ','');
   if(storeFilter){
     clearFilters.hidden=!filterActive();
     if(!clearFilters.hidden||state.showingLibrary)dom.liveSearchSection?.classList.add('hidden');
     document.getElementById('gpCriteria').hidden=!picks;
     [collectionFilter,storeFilter,cutFilter,genreFilter].forEach(function(el){el.classList.toggle('active',!!el.value)});
   }
-  var scores=new Map(),values=new Map();
+  var scores=new Map(),values=new Map(),now=Date.now();
   var list=boot.gridIds.map(function(id){return byId.get(id)}).filter(function(g){
-    if(!g||added&&!g.recent||state.showingLibrary&&!state.library.includes(g.id))return false;
+    if(!g||added&&!g.recent||saved&&!saved.has(g.id))return false;
     var doc=index.get(g.id);
     if(genre&&!doc.tags.includes(genre))return false;
     if(query){
-      var abbreviated=query.length>=2&&doc.alias===query.replaceAll(' ','');
+      var abbreviated=query.length>=2&&doc.alias===initials;
       if(!abbreviated&&!words.every(function(w){return doc.hay.includes(w)}))return false;
       scores.set(g,doc.title===query?5:doc.title.startsWith(query)?4:abbreviated?3:doc.title.includes(query)?2:1);
     }
-    if(priced||gridMode!=='featured'&&gridMode!=='newest'){
-      var m=computeOffers(g),o=focus?m.digital.find(function(d){return d.id===focus}):m.best;
-      if(priced&&(!o?.verified||(onlySales||deals)&&!(o.cut>0)||o.price>max||(o.cut||0)<cut||low&&!priceInsight(o)?.low))return false;
-      if(picks){
-        var insight=priceInsight(o);
-        if(!insight||insight.gap||(!insight.low&&o.price*2>o.regular))return false;
-      }
+    if(choose||gridMode!=='featured'&&gridMode!=='newest'){
+      var m=computeOffers(g),o=choose?choose(m,g):focus?m.digital.find(function(d){return d.id===focus}):m.best;
+      if(choose&&!o)return false;
       values.set(g,o?.verified?o:{price:null,cut:0});
     }
     return true;
   });
   if(gridMode==='featured'){
     if(query)list.sort(function(a,b){return scores.get(b)-scores.get(a)});
-    else if(picks)list.sort(function(a,b){return values.get(b).cut-values.get(a).cut});
+    else if(dealView==='ending')list.sort(function(a,b){return Date.parse(values.get(a).expiresAt)-Date.parse(values.get(b).expiresAt)});
+    else if(dealView==='drops')list.sort(function(a,b){
+      var x=values.get(a),y=values.get(b);
+      return (y.movement.from-y.price)-(x.movement.from-x.price);
+    });
+    else if(dealView==='returned')list.sort(function(a,b){return values.get(b).movement.at-values.get(a).movement.at});
+    else if(picks||dealView==='wishlist')list.sort(function(a,b){return values.get(b).cut-values.get(a).cut});
   }else if(gridMode==='newest')list.sort(function(a,b){return b.year-a.year});
   else list.sort(function(a,b){
     var x=values.get(a),y=values.get(b);
@@ -346,7 +388,7 @@ function syncAlerts(){
   state.alerts.forEach(function(al){
     var game=byId.get(al.gameId);
     if(!game)return;
-    var best=computeOffers(game).best;
+    var best=watchOffer(al,computeOffers(game).digital);
     var result=alertState(al,region,best);
     if(result==='other'||result==='waiting')return;
     var key='gp_reached_'+al.id+'_'+region.code;
@@ -355,7 +397,7 @@ function syncAlerts(){
     if(safeStoreGet(key,'')!==String(al.target)){
       notice.dataset.alert=al.id;
       notice.dataset.target=String(al.target);
-      notice.textContent=al.title+' reached your target at '+formatMoney(best.price,region)+' · View alerts';
+      notice.textContent=al.title+' reached your target at '+formatMoney(best.price,region)+' on '+best.store+' · View alerts';
       notice.onclick=function(){notice.textContent='';dom.alertsBtn.click()};
       clearTimeout(noticeTimer);
       noticeTimer=setTimeout(function(){notice.textContent=''},8500);
@@ -370,10 +412,10 @@ function syncAlerts(){
   if(!dom.alertsModal.classList.contains('hidden'))renderAlertsList();
 }
 function alertStatusMarkup(al){
-  var game=byId.get(al.gameId),region=getRegion(),offer=game&&computeOffers(game).best;
+  var game=byId.get(al.gameId),region=getRegion(),offer=game&&watchOffer(al,computeOffers(game).digital);
   var status=alertState(al,region,offer);
   var label=status==='other'?'Switch to '+(al.country||al.currency)+' to check':status==='waiting'?'Awaiting a verified offer':
     (status==='reached'?'Target reached · ':'Current best · ')+formatMoney(offer.price,region)+' on '+offer.store;
-  return '<span class="gp-alert-status '+(status==='reached'?'hit':'')+'">'+esc(label)+'</span>';
+  return '<span class="gp-alert-status '+(status==='reached'?'hit':'')+'">'+esc(watchLabel(al.stores)+' · '+label)+'</span>';
 }
 `;

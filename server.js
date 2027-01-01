@@ -3,10 +3,11 @@ import { epicListings as reviewedEpicListings, requiresEpicPurchaseCheck, epicRe
 import { steamCorrections, browseURL, steamPrice, steamAlternative, steamRestriction } from './steam-pricing.mjs';
 import { createStoreCache, titleKey } from './epic-pricing.mjs';
 import { collection } from './worker/collection.mjs';
+import { releases } from './worker/releases.mjs';
 import { additions } from './worker/catalogue.mjs';
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
- * Build: r18-stores-r25
+ * Build: r18-stores-r26
  * ----------------------------------------------------------------
  * Features:
  *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Concept ID & Regional Product IDs)
@@ -71,7 +72,7 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
-const BUILD_VERSION = 'r18-stores-r25';
+const BUILD_VERSION = 'r18-stores-r26';
 
 // =====================================================================
 // In-Memory TTL Cache (v8 — purged on restart & validated on read/write)
@@ -233,7 +234,7 @@ const expansion=[{"title":"A Game About Digging A Hole Together","steamAppId":"4
 for(const e of [...expansion, ...additions])VERIFIED_PRODUCT_REGISTRY.push({...e,key:e.steamAppId,expanded:true});
 const editionListings=[{"id":"gp-grand-theft-auto-the-trilogy-the-definitive-edition","slug":"grand-theft-auto-the-trilogy-the-definitive-edition","title":"Grand Theft Auto: The Trilogy – The Definitive Edition","stores":["steam","xbox","ps"],"xboxBigId":"9MXMJFNZMVWD","xboxTitle":"Grand Theft Auto: The Trilogy – The Definitive Edition","steamAppId":"","steamPackageId":"817628","year":2021,"artworkOverride":"https://store-images.s-microsoft.com/image/apps.24629.13891741615152497.1b51db0f-d07a-4f3e-99a9-33969e284e22.246aecc3-1c89-4dad-97a5-10815d8c0c26","tags":["open world","action","GTA","crime","San Andreas","Vice City","GTA III","GTA 3","trilogy"],"altTitles":[],"edition":"Trilogy bundle"},{"id":"gp-grand-theft-auto-iv","slug":"grand-theft-auto-iv","title":"Grand Theft Auto IV","stores":["xbox"],"xboxBigId":"BRQ2SCZCTXF2","xboxTitle":"Grand Theft Auto IV","steamAppId":"","steamPackageId":null,"year":2008,"artworkOverride":"https://store-images.s-microsoft.com/image/apps.32542.69304479265522151.5b8601c1-35b0-4bad-bcff-f51fb0ce43d8.c79f10c0-c283-400b-ba1e-3d9697084c66","tags":["open world","action","GTA","crime","GTA 4"],"altTitles":[],"edition":"Base game"}];
 for(const g of editionListings)VERIFIED_PRODUCT_REGISTRY.push({...g,key:g.id});
-for(const g of collection)VERIFIED_PRODUCT_REGISTRY.push({...g,key:g.steamAppId,expanded:true});
+for(const g of [...collection,...releases])VERIFIED_PRODUCT_REGISTRY.push({...g,key:g.steamAppId,expanded:true});
 for(const game of VERIFIED_PRODUCT_REGISTRY){
  if((reviewedEpicListings.has(game.slug)||indiaProducts.has(game.slug))&&game.stores&&!game.stores.includes('epic'))game.stores.push('epic');
  if(steamCorrections.has(game.slug)){
@@ -1480,7 +1481,7 @@ const STEAM_START = [
   ["1321440", "Cassette Beasts", "capsule_231x87.jpg"]
 ];
 const discoveryIds=new Set(STEAM_START.map(([id])=>id));
-for(const g of collection)if(!discoveryIds.has(g.steamAppId))STEAM_START.push([g.steamAppId,g.title,g.art]);
+for(const g of [...collection,...releases])if(!discoveryIds.has(g.steamAppId))STEAM_START.push([g.steamAppId,g.title,g.art]);
 const steamSeeds=STEAM_START.map(([id,name,path])=>({id,name,image:'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/'+id+'/'+path}));
 const validId = id => /^[1-9]\d{0,9}$/.test(String(id)) && Number(id)<=4294967295;
 const steamState = {
@@ -2583,6 +2584,16 @@ function regionalEpicQuote(entry,match,country){
     priceType:match.price.amount===0?(match.end?'giveaway':'free_to_play'):match.cut?'discounted':'standard',
     verifiedAt:match.verifiedAt,expiresAt:match.end?new Date(match.end).toISOString():null};
 }
+// The catalogue and detail page use the same fallback order. Never reset the
+// timestamp on a cached price, even when a direct Epic request is blocked.
+function epicBackupPrice(entry,country,cached,match){
+  if(!entry||epicReviewReason(entry.slug,country))return;
+  const backup=regionalEpicQuote(entry,match,country);
+  if(usablePrice(cached)&&cached.epicSlug===entry.slug&&cached.country===country&&
+    cached.currency===PS_LOCALE_MAP[country].currency&&
+    (!backup||Date.parse(cached.verifiedAt)>Date.parse(backup.verifiedAt)))return cached;
+  return backup;
+}
 // Editions without their own catalogue entry stay out of the main offer cache.
 // Require a shop-16 lookup for this exact Epic offer, never a Steam ID or a fuzzy title.
 async function editionBackup(edition) {
@@ -2628,19 +2639,20 @@ app.get('/api/epic/price', async (req, res) => {
     if(regEntry){
       const direct=await epicStore.detail(country,regEntry);
       if(direct)return res.json(direct);
-      const rejectedReason=epicReviewReason(regEntry.slug,country);
+      const rejectedReason=epicReviewReason(regEntry.slug,country)||
+        (epicStore.rejected(country,regEntry.slug)?'purchase_unconfirmed':null);
       if(rejectedReason){
-        return res.json({live:false,verified:false,priceStatus:'unverified',country,rejectedReason});
+        return res.json({live:false,verified:false,priceStatus:'unverified',country,rejectedReason,
+          epicRestriction:epicStore.restriction(country,regEntry.slug)});
       }
     }
     const cacheKey = `epic_price_v8:${country}:${q.toLowerCase()}`;
     const cached = getCached(cacheKey);
-    if (usablePrice(cached))return res.json(cached);
-    if(regEntry?.steamAppId){
-      const match=regionalMatches(getCached('epic-offers13:'+country),PS_LOCALE_MAP[country].currency).get(String(regEntry.steamAppId));
-      const quote=regionalEpicQuote(regEntry,match,country);
+    if(regEntry){
+      const match=regEntry.steamAppId&&regionalMatches(getCached('epic-offers13:'+country),PS_LOCALE_MAP[country].currency).get(String(regEntry.steamAppId));
+      const quote=epicBackupPrice(regEntry,country,cached,match);
       if(quote)return res.json(quote);
-    }
+    }else if(usablePrice(cached))return res.json(cached);
     if(!ITAD_API_KEY || Date.now()<epicPause)return res.json({live:false,verified:false,priceStatus:'unverified'});
 
     // Compare the catalogue title and reviewed Epic name in a single price request.
@@ -2649,7 +2661,7 @@ app.get('/api/epic/price', async (req, res) => {
     const candidates=await Promise.all(titles.map(title=>lookupEpicTitle(title).catch(()=>null)));
     for(const [index,title] of titles.entries()){
       const game=candidates[index];
-      if(!game)continue;
+      if(!exactGame(game,title))continue;
       const check=classifyBaseGameTitleMatch(game.title,title);
       if(check.ok&&!check.isPremium)games.set(game.id,{game,check});
     }
@@ -2659,11 +2671,11 @@ app.get('/api/epic/price', async (req, res) => {
     for(const [id,{game,check}] of [...games].reverse()){
       const deal=epicOffer(Array.isArray(prices)?prices.find(row=>row.id===id):null,country);
       if(!deal)continue;
+      if(epicDeal) return res.json({live:false,verified:false,priceStatus:'unverified',country,rejectedReason:'ambiguous_epic_price'});
       epicDeal=deal;
       gameId=id;
       gameNode=game;
       titleCheck=check;
-      break;
     }
     if(!epicDeal)return res.json({live:false,verified:false,priceStatus:'unverified',country,rejectedReason:'no_matching_epic_price'});
 
@@ -4066,7 +4078,12 @@ app.get('/api/catalog/live-prices', async (req, res) => {
         }
       }
 
-      const restriction=steamJson[entry.steamAppId]?.restriction;
+      // A cold refresh can time out before the Steam batch. Reuse the original
+      // timestamp only while the previous visibility check is still current.
+      const prior=previous.get(entry.slug)?.steamRestriction;
+      const restriction=steamJson[entry.steamAppId]?.restriction ||
+        (!steamJson[entry.steamAppId] && prior?.country===country &&
+          Date.now()-Date.parse(prior.verifiedAt)<3600000 ? prior : null);
       if(restriction&&!entry.steamPackageId)stores.steamRestriction=restriction;
       if(steamJson[entry.steamAppId]?.alternative)stores.steamAlternative=steamJson[entry.steamAppId].alternative;
       if(entry.steamPackageId&&results.trilogy?.data)stores.steam=results.trilogy.data;
@@ -4119,16 +4136,17 @@ app.get('/api/catalog/live-prices', async (req, res) => {
       const direct=epicStore.get(country,entry.slug);
       const cachedEpic=getCached(`epic_price_v8:${country}:${entry.title.toLowerCase()}`);
       const match=bySteamId.get(String(entry.steamAppId));
+      const epicBlocked=epicStore.restriction(country,entry.slug);
       if(direct)stores.epic=direct;
-      else if(!epicReviewReason(entry.slug,country)&&usablePrice(cachedEpic)&&cachedEpic.epicSlug===entry.slug)stores.epic=cachedEpic;
-      else {
-        const offer=regionalEpicQuote(entry,match,country);
+      else if(epicBlocked)stores.epicRestriction=epicBlocked;
+      else{
+        const offer=epicBackupPrice(entry,country,cachedEpic,match);
         if(offer)stores.epic=offer;
       }
       const prev=previous.get(entry.slug)||{};
       for(const key of ['xbox','steam','ps','epic']){
         if(key==='steam'&&restriction)continue;
-        if(key==='epic'&&epicReviewReason(entry.slug,country)&&!prev.epic?.epicPurchaseVerified)continue;
+        if(key==='epic'&&(epicBlocked||epicReviewReason(entry.slug,country)&&!prev.epic?.epicPurchaseVerified))continue;
         const older=prev[key],latest=stores[key];
         if(usablePrice(older)&&(!usablePrice(latest)||Date.parse(latest.verifiedAt)<Date.parse(older.verifiedAt))){
           stores[key]=older;
