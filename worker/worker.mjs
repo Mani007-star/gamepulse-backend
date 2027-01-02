@@ -24,7 +24,7 @@ const DEFAULT_BACKEND_URL = 'https://gamepulse-backend-ycvb.onrender.com';
 const DEFAULT_FALLBACK_COUNTRY = 'IN';
 const MIN_INDEXABLE_PSEO_GAMES = 3;
 const GOOGLE_SITE_VERIFICATION_TOKEN = 'cnETD4-Ok6V33SLq3oYhHySgx-ccodfOnNGt4BHyroo';
-const BUILD_VERSION = 'r26.3';
+const BUILD_VERSION = 'r26.4';
 
 function getTodayIsoDate() {
   return new Date().toISOString().slice(0, 10);
@@ -1547,6 +1547,11 @@ async function refreshRegion(region,backendUrl,ctx,timeoutMs,env,resultMap,{back
               epicReport.backendPrices=json.coverage?.epic;
               epicReport.backupPrices=backup?.regionalPrices;
               epicReport.backupError=backup?.error;
+              epicReport.outcome=backup?.outcome;
+              epicReport.renewalDue=backup?.renewalDue;
+              epicReport.renewed=backup?.renewed;
+              epicReport.added=backup?.added;
+              epicReport.lastSuccess=backup?.lastSuccess;
               epicReport.retryAt=backup?.retryAt;
               epicReport.directError=json.epicRefresh?.directError;
             }
@@ -1756,7 +1761,16 @@ async function syncMarket(env,ctx,r,backendOnly){
     }
   }
   const saved=Object.values(offers).filter(row=>row.steam).length;
-  const epicSaved=Object.values(offers).filter(row=>row.epic).length;
+  // Measure actual saved catalogue prices once per schedule, never on a page view.
+  let epicSaved=0;
+  epicReport.expiringWithinHour=0;
+  const cutoff=Date.now()+3600000;
+  for(const {epic} of Object.values(offers)){
+    if(!epic)continue;
+    epicSaved++;
+    if(Date.parse(epic.verifiedAt)+21600000<=cutoff||Date.parse(epic.expiresAt)<=cutoff)
+      epicReport.expiringWithinHour++;
+  }
   Object.assign(recovery.epic,epicReport,{saved:epicSaved,change:epicSaved-epicReport.previous});
   Object.assign(recovery.steam,steamReport,{saved,change:saved-steamReport.previous});
   const status={time:new Date().toISOString(),country:r.code,build:BUILD_VERSION,
@@ -2992,7 +3006,7 @@ function renderPageShell({
       var VERIFIED_SLUG_IDS = boot.verifiedSlugProductIds || {};
       var BLOCKED_ADDON_IDS = new Set(boot.blockedXboxAddonIds || []);
       var BLOCKED_RETAILERS = boot.blockedPhysicalRetailers || [];
-      var BUILD_VER = boot.buildVersion || 'r26.3';
+      var BUILD_VER = boot.buildVersion || 'r26.4';
       var BACKEND_URL = stripTrailingSlashes(window.__GP_BACKEND_URL__ || '');
       var HAS_LIVE_BACKEND = Boolean(BACKEND_URL && BACKEND_URL.indexOf('localhost') === -1 && BACKEND_URL.indexOf('127.0.0.1') === -1);
 
@@ -5069,6 +5083,8 @@ export default {
           const epicRefresh=epic?.backend?{
             backend:epic.backend,backendPrices:epic.backendPrices,backupPrices:epic.backupPrices,
             backupError:epic.backupError,retryAt:epic.retryAt,directError:epic.directError,
+            outcome:epic.outcome,renewalDue:epic.renewalDue,renewed:epic.renewed,added:epic.added,
+            lastSuccess:epic.lastSuccess,expiringWithinHour:epic.expiringWithinHour,
             previous:epic.previous,saved:epic.saved,change:epic.change,
             requested:epic.requested,matched:epic.matched,error:epic.error
           }:null;

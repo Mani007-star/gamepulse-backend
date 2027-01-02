@@ -23,7 +23,7 @@ test('500 new entries have unique routes and price-free metadata, with matching 
   t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:503}));
   const html=await (await worker.fetch(new Request('https://example.org/'),{},{waitUntil:p=>p.catch(()=>{})})).text();
   const {catalog,buildVersion}=await homeData(html,worker);
-  assert.equal(buildVersion,'r26.3');
+  assert.equal(buildVersion,'r26.4');
   assert.equal(releases.length,500);
   assert.equal(catalog.filter(g=>g.recent).length,500);
   const bySlug=new Map(catalog.map(g=>[g.slug,g]));
@@ -303,7 +303,7 @@ test('a refresh records store-specific changes once, keeps free history, and nev
   for(let i=0;i<2;i++){
     await worker.scheduled({},env,{waitUntil:p=>p.catch(()=>{})});
     const snapshot=saved['gp9:catalog:IN'];
-    assert.equal(snapshot.status.build,'r26.3');
+    assert.equal(snapshot.status.build,'r26.4');
     assert.equal(snapshot.history[key].length,4);
     const o=snapshot.offers[id].steam;
     assert.equal(o.paidLow,3);
