@@ -1,3 +1,4 @@
+import {homeData} from './home-data.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
@@ -21,8 +22,8 @@ test('500 new entries have unique routes and price-free metadata, with matching 
   globalThis.caches={default:{match:async()=>null,put:async()=>{}}};
   t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:503}));
   const html=await (await worker.fetch(new Request('https://example.org/'),{},{waitUntil:p=>p.catch(()=>{})})).text();
-  const {catalog,buildVersion}=JSON.parse(html.match(/id="gp-ssr-data"[^>]*>(.*?)<\/script>/s)[1]);
-  assert.equal(buildVersion,'r26');
+  const {catalog,buildVersion}=await homeData(html,worker);
+  assert.equal(buildVersion,'r26.1');
   assert.equal(releases.length,500);
   assert.equal(catalog.filter(g=>g.recent).length,500);
   const bySlug=new Map(catalog.map(g=>[g.slug,g]));
@@ -202,7 +203,7 @@ async function renderClient(t,offers={}){
     if(k==='moreGames')return null;
     return fields[k]??={value:'',getAttribute(){return this.pressed},classList:{toggle(){},add(){}}};
   }};
-  doc.getElementById('gp-ssr-data').textContent=html.match(/id="gp-ssr-data"[^>]*>(.*?)<\/script>/s)[1];
+  doc.getElementById('gp-ssr-data').textContent=JSON.stringify(await homeData(html,worker,env));
   const client=app.slice(0,app.indexOf('function redraw(reset)'))+
     'return {boot,state,index,gridChooser,bindWatch,watchLabel,paidTarget,read:livePrices,byId, list:function(view,region,saved){'+
     'dealView=view;state.regionCode=region;state.library=saved;return gameList().map(g=>g.id)}};})()';
@@ -302,7 +303,7 @@ test('a refresh records store-specific changes once, keeps free history, and nev
   for(let i=0;i<2;i++){
     await worker.scheduled({},env,{waitUntil:p=>p.catch(()=>{})});
     const snapshot=saved['gp9:catalog:IN'];
-    assert.equal(snapshot.status.build,'r26');
+    assert.equal(snapshot.status.build,'r26.1');
     assert.equal(snapshot.history[key].length,4);
     const o=snapshot.offers[id].steam;
     assert.equal(o.paidLow,3);

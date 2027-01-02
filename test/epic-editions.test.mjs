@@ -1,3 +1,4 @@
+import {homeData} from './home-data.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker/worker.mjs';
@@ -27,7 +28,7 @@ function setup(t, offers = {}, request = () => null) {
   t.mock.method(globalThis, 'fetch', async target =>
     request(new URL(target)) || new Response(null, {status: 503}));
   const get = path => worker.fetch(new Request('https://example.org' + path), env, ctx);
-  return {
+  return {env,
     json: async path => (await get(path)).json(), html: async path => (await get(path)).text(),
     sync: async () => { await worker.scheduled({}, env, ctx); return saved['gp9:catalog:IN']; }
   };
@@ -64,12 +65,12 @@ test('a regional backup can supply the alternative and the original always takes
   const offers = {'aaa-2561580': {epic: quote({
     productId: backupId, matchedSteamId: '2561580', title: undefined, url: 'https://itad.link/example'
   })}};
-  const {json, html} = setup(t, offers);
+  const {json, html, env} = setup(t, offers);
   const catalog = (await json('/edge-api/catalog?country=IN')).offers;
   assert.equal(catalog['aaa-1151640'].epicAlternative.url, url);
   assert.equal(catalog['aaa-2561580'].epic.price, 12.34);
   assert.equal((await json(detail)).offers.epicAlternative.price, 12.34);
-  const boot = JSON.parse((await html('/')).match(/id="gp-ssr-data"[^>]*>(.*?)<\/script>/s)[1]);
+  const boot = await homeData(await html('/'),worker,env);
   assert.ok(boot.catalog.find(g => g.slug === remaster).stores.includes('epic'));
   assert.equal(boot.ssrLiveMap['aaa-1151640'].epicAlternative.price, 12.34);
   offers['aaa-1151640'] = {epic: quote({epicSlug: complete, productId: 'original',
