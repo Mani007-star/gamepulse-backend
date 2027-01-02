@@ -24,7 +24,7 @@ const DEFAULT_BACKEND_URL = 'https://gamepulse-backend-ycvb.onrender.com';
 const DEFAULT_FALLBACK_COUNTRY = 'IN';
 const MIN_INDEXABLE_PSEO_GAMES = 3;
 const GOOGLE_SITE_VERIFICATION_TOKEN = 'cnETD4-Ok6V33SLq3oYhHySgx-ccodfOnNGt4BHyroo';
-const BUILD_VERSION = 'r26.1';
+const BUILD_VERSION = 'r26.2';
 
 function getTodayIsoDate() {
   return new Date().toISOString().slice(0, 10);
@@ -1487,7 +1487,7 @@ async function loadRegionalOffers(region,backendUrl,ctx,timeoutMs=2800,env=null,
     const cached=sanitizeMap(await cachedJSON(catalogKey(code)),region);
     if(Object.values(cached).some(hasOffer))return cached;
     const fallback=sanitizeMap(await cachedJSON(backupKey(code)),region);
-    const prices=await refreshRegion(region,backendUrl,ctx,timeoutMs,env,fallback,true);
+    const prices=await refreshRegion(region,backendUrl,ctx,timeoutMs,env,fallback,{backendOnly:true});
     if(ctx?.waitUntil)ctx.waitUntil(saveRegion(region,prices));
     return prices;
   }
@@ -1502,8 +1502,8 @@ async function loadRegionalOffers(region,backendUrl,ctx,timeoutMs=2800,env=null,
   const progress={...seed};
   let publish;
   const firstPrices=new Promise(resolve=>{publish=resolve;});
-  const job=refreshRegion(region,backendUrl,ctx,timeoutMs,env,progress,false,
-    ctx?.waitUntil?publish:null).catch(()=>sanitizeMap(progress,region));
+  const job=refreshRegion(region,backendUrl,ctx,timeoutMs,env,progress,
+    {publish:ctx?.waitUntil?publish:null}).catch(()=>sanitizeMap(progress,region));
   const save=job.then(db=>saveRegion(region,db)).catch(()=>{});
   if(!ctx?.waitUntil){await save;return job;}
   ctx.waitUntil(save);
@@ -1518,7 +1518,7 @@ async function loadRegionalOffers(region,backendUrl,ctx,timeoutMs=2800,env=null,
     })]);
   }finally{clearTimeout(timer);}
 }
-async function refreshRegion(region,backendUrl,ctx,timeoutMs,env,resultMap,backendOnly=false,publish=null){
+async function refreshRegion(region,backendUrl,ctx,timeoutMs,env,resultMap,{backendOnly=false,publish=null,steamReport=null}={}){
   const countryCode=region.code;
   const cleanBackend = String(backendUrl || '').replace(/\/+$/, '');
   const hasBackend = Boolean(cleanBackend && !/^http:\/\/(localhost|127\.0\.0\.1)/i.test(cleanBackend));
@@ -1527,16 +1527,26 @@ async function refreshRegion(region,backendUrl,ctx,timeoutMs,env,resultMap,backe
 
   const edgePsBatchPromise = backendOnly?null:fetchEdgePsDealsBatch(region, ctx, env).catch(() => ({}));
 
+  if(steamReport)steamReport.backend=hasBackend?'no_response':'not_configured';
   if (hasBackend) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(6500,timeoutMs));
     try {
-      const res = await fetch(`${cleanBackend}/api/catalog/live-prices?country=${encodeURIComponent(countryCode)}`, {
+      const url=cleanBackend+'/api/catalog/live-prices?country='+encodeURIComponent(countryCode);
+      const res = await fetch(steamReport?url+'&waitForSteam=1':url, {
         signal: controller.signal,
       });
+      if(steamReport)steamReport.backend=res.ok?'invalid_response':'HTTP_'+res.status;
       if (res.ok) {
         const json = await res.json();
         if (json?.bySlug&&(!json.country||json.country===countryCode)) {
+          if(steamReport){
+            const run=json.steamRefresh;
+            steamReport.backend=json.pendingStores?.includes('steam')||run?.loading?'loading':'ready';
+            if(Number.isInteger(json.coverage?.steam))steamReport.backendPrices=json.coverage.steam;
+            if(Number.isInteger(run?.empty))steamReport.emptyBatches=run.empty;
+            if(run?.browsePausedUntil||run?.overviewPausedUntil)steamReport.backendLimited=true;
+          }
           for (const [slug, entry] of Object.entries(json.bySlug)) {
             const game = GAMES_BY_SLUG.get(slug);
             if (!game || !entry?.stores) continue;
@@ -1547,7 +1557,9 @@ async function refreshRegion(region,backendUrl,ctx,timeoutMs,env,resultMap,backe
           }
         }
       }
-    } catch {} finally {
+    } catch(error) {
+      if(steamReport)steamReport.backend=storeError(error);
+    } finally {
       clearTimeout(timer);
     }
   }
@@ -1571,11 +1583,14 @@ async function refreshRegion(region,backendUrl,ctx,timeoutMs,env,resultMap,backe
   // A fast Steam response can mask a late Xbox batch. Recover it independently.
   const missingXbox=CATALOG.filter(g=>g.xboxBigId&&!resultMap[g.id]?.xbox).map(g=>g.xboxBigId);
   const needXbox=hasBackend&&missingXbox.length>0;
-  if (needXbox || Object.keys(resultMap).length < 25) {
+  // Cron has a bounded, rotating Steam recovery queue. A cold snapshot must
+  // not also launch a second catalogue-wide AppDetails pass.
+  const coldOnDemand=!steamReport&&Object.keys(resultMap).length<25;
+  if (needXbox || coldOnDemand) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(8000,timeoutMs));
     try {
-      const steamIds = Object.keys(resultMap).length < 25 ? CATALOG.map(g=>g.steamAppId).filter(Boolean) : [];
+      const steamIds = coldOnDemand ? CATALOG.map(g=>g.steamAppId).filter(Boolean) : [];
       const xboxIds = needXbox ? missingXbox : [];
       const groups=[];
       for(let i=0;i<xboxIds.length;i+=32) groups.push(xboxIds.slice(i,i+32));
@@ -1676,7 +1691,9 @@ async function syncMarket(env,ctx,r,backendOnly){
   const steamPage=Number(previous.steamPage)||1;
   const steamTask=backendOnly?steamPage:steamRotation(env,r,b,steamPage).catch(()=>{console.warn('Steam rotation paused');return steamPage;});
   const seed=mergeOffers(r,previous.offers,await cachedJSON(backupKey(r.code)));
-  const map=await refreshRegion(r,b,ctx,4500,env,seed,backendOnly);
+  const steamReport={previous:previous.status?.recovery?.steam?.saved??
+    Object.values(previous.offers||{}).filter(row=>row.steam).length};
+  const map=await refreshRegion(r,b,ctx,12000,env,seed,{backendOnly,steamReport});
   const recovery=await recoverMarket(CATALOG,map,r,previous.status?.recovery,combine);
   const batch=backendOnly?[]:Array.from({length:4},(_,i)=>CATALOG[(start+i)%CATALOG.length]);
   const nextCursor=(start+batch.length)%CATALOG.length;
@@ -1726,6 +1743,8 @@ async function syncMarket(env,ctx,r,backendOnly){
       o.historyLow=Math.min(o.historyLow,...history[id].map(p=>p[1]).filter(v=>v>0));
     }
   }
+  const saved=Object.values(offers).filter(row=>row.steam).length;
+  Object.assign(recovery.steam,steamReport,{saved,change:saved-steamReport.previous});
   const status={time:new Date().toISOString(),country:r.code,build:BUILD_VERSION,
     recovery,checked:batch.map(g=>g.slug),pending,covered:Object.values(offers).filter(hasOffer).length};
   const nextSteamPage=await steamTask;
@@ -2959,7 +2978,7 @@ function renderPageShell({
       var VERIFIED_SLUG_IDS = boot.verifiedSlugProductIds || {};
       var BLOCKED_ADDON_IDS = new Set(boot.blockedXboxAddonIds || []);
       var BLOCKED_RETAILERS = boot.blockedPhysicalRetailers || [];
-      var BUILD_VER = boot.buildVersion || 'r26.1';
+      var BUILD_VER = boot.buildVersion || 'r26.2';
       var BACKEND_URL = stripTrailingSlashes(window.__GP_BACKEND_URL__ || '');
       var HAS_LIVE_BACKEND = Boolean(BACKEND_URL && BACKEND_URL.indexOf('localhost') === -1 && BACKEND_URL.indexOf('127.0.0.1') === -1);
 
@@ -5024,7 +5043,15 @@ export default {
             else if(row?.steamRestriction)stats.regionRestricted++;
             else stats.awaitingSteam++;
           }
-          return Response.json({...snapshot,total:CATALOG.length,newGames:stats},statusHeaders);
+          // Keep queue cursors and pre-recovery counts in the full report.
+          const last=saved?.status?.recovery?.steam;
+          const steamRefresh=last?.backend?{
+            backend:last.backend,backendPrices:last.backendPrices,backendLimited:last.backendLimited,
+            emptyBatches:last.emptyBatches,previous:last.previous,saved:last.saved,change:last.change,
+            requested:last.requested,matched:last.matched,directRestored:last.directRestored,
+            error:last.error,retryAt:last.retryAt
+          }:null;
+          return Response.json({...snapshot,total:CATALOG.length,newGames:stats,steamRefresh},statusHeaders);
         }
         return Response.json({...snapshot,
           changes:describeChanges(saved?.changes?.at(-1),GAMES_BY_SLUG),

@@ -82,3 +82,13 @@ export function steamRestriction(item, id, country, verifiedAt) {
       item.unvailable_for_country_restriction === true && String(item.id) === id &&
       String(item.appid) === id) return {productId:id,country,verifiedAt};
 }
+
+// Respect either form of Retry-After. Use a short cooldown for a blocked
+// endpoint when the response does not specify one.
+export function steamRetryAt(response,now=Date.now()){
+  if(![403,429,503].includes(response.status))return 0;
+  const header=response.headers?.get('Retry-After')?.trim();
+  const until=/^\d+$/.test(header)?now+Number(header)*1000:Date.parse(header);
+  if(until>now&&Number.isFinite(new Date(until).getTime()))return until;
+  return response.status===503?0:now+300000;
+}
