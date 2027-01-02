@@ -201,7 +201,7 @@ test('scheduled runs record feed health and net Steam coverage without triggerin
     calls.push(target);
     if(available&&target.pathname==='/api/catalog/live-prices'&&target.searchParams.get('country')==='IN'){
       return Response.json({country:'IN',bySlug:{'elden-ring':{stores:{steam:quote}}},
-        coverage:{steam:1},pendingStores:['steam'],steamRefresh:{loading:true,empty:2}});
+        coverage:{steam:1,epic:0},epicRefresh:{directError:'HTTP_403',backup:{regionalPrices:42,loading:true}},pendingStores:['steam'],steamRefresh:{loading:true,empty:2}});
     }
     if(target.pathname.includes('IStoreBrowseService'))return empty();
     return new Response(null,{status:503});
@@ -213,8 +213,12 @@ test('scheduled runs record feed health and net Steam coverage without triggerin
     return r.json();
   };
   const first=await status();
-  assert.equal(first.snapshotBuild,'r26.2');
+  assert.equal(first.snapshotBuild,'r26.3');
   assert.equal(first.steamRefresh.backend,'loading');
+  assert.equal(first.epicRefresh.backend,'loading');
+  assert.equal(first.epicRefresh.directError,'HTTP_403');
+  assert.equal(first.epicRefresh.backupPrices,42);
+  assert.equal(first.epicRefresh.saved,0);
   assert.equal(first.steamRefresh.backendPrices,1);
   assert.equal(first.steamRefresh.emptyBatches,2);
   assert.equal(first.steamRefresh.saved,1);
