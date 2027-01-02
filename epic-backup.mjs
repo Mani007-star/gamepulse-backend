@@ -73,17 +73,34 @@ export function regionalMatches(rows, currency, now = Date.now()) {
 
 // A shop response may include a voucher, a different currency, or an expired
 // promotion alongside the public price. Never infer a free game from a missing price.
-export function publicEpicDeal(row, currency, now = Date.now()) {
-  if (!Array.isArray(row?.deals) || !currency) return;
-  const eligible = row.deals.filter(d => {
-    if (Number(d?.shop?.id) !== 16 || d.voucher || d.price?.currency !== currency) return false;
-    const amount=d.price.amount, regular=d.regular?.amount;
-    if (!Number.isFinite(amount) || amount < 0 || (d.expiry && !(Date.parse(d.expiry)>now))) return false;
-    if (d.regular && (d.regular.currency!==currency || !Number.isFinite(regular) || regular<amount)) return false;
-    if (amount>0) return true;
-    return regular===0 && !d.expiry && !d.cut ||
-      regular>0 && d.cut===100 && Date.parse(d.expiry)>now;
-  });
-  // An ambiguous offer must not replace a known price.
-  if (eligible.length===1) return eligible[0];
+function rejection(d,currency,now) {
+  if (Number(d?.shop?.id)!==16) return 'other_shop';
+  if (d.voucher) return 'voucher';
+  if (!d.price) return 'missing_price';
+  if (d.price.currency!==currency) return 'currency';
+  const amount=d.price.amount, regular=d.regular?.amount;
+  if (!Number.isFinite(amount)||amount<0) return 'invalid_price';
+  if (d.expiry && !(Date.parse(d.expiry)>now)) return 'expired_or_invalid_date';
+  if (d.regular && (d.regular.currency!==currency||!Number.isFinite(regular)||regular<amount)) return 'invalid_regular';
+  if (amount>0 || regular===0&&!d.expiry&&!d.cut ||
+      regular>0&&d.cut===100&&Date.parse(d.expiry)>now) return;
+  return 'unconfirmed_free';
+}
+
+export function inspectEpicDeal(row,currency,now=Date.now()) {
+  if (!Array.isArray(row?.deals)||!currency) return {reason:'malformed'};
+  if (!row.deals.length) return {reason:'no_deals'};
+  let deal,reason;
+  for (const candidate of row.deals) {
+    const invalid=rejection(candidate,currency,now);
+    if (invalid) {
+      if (!reason||reason==='other_shop') reason=invalid;
+    } else if (deal) return {reason:'ambiguous'};
+    else deal=candidate;
+  }
+  return deal?{deal}:{reason};
+}
+
+export function publicEpicDeal(row,currency,now=Date.now()) {
+  return inspectEpicDeal(row,currency,now).deal;
 }

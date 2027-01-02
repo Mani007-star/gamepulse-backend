@@ -108,13 +108,13 @@ test('Cron publishes a small homepage and a streamable price grid without exposi
   assert.ok(requests.some(u=>u.includes('/api/catalog/live-prices')));
   requests.length=reads.length=0;
   const first=boot(await (await get('/?country=IN')).text());
-  assert.deepEqual(reads,['gp9:front:r26.3:IN']);
+  assert.deepEqual(reads,['gp9:front:r26.4:IN']);
   assert.equal(first.ssrLiveMap[titleId].steam.price,2.25);
   const result=await get('/edge-api/grid?country=IN');
   assert.equal(result.headers.get('X-GP-Grid'),'prepared');
   assert.equal(result.headers.get('Cache-Control'),'private, no-store');
   const grid=await result.json();
-  assert.deepEqual(reads,['gp9:front:r26.3:IN','gp9:grid:r26.3:IN']);
+  assert.deepEqual(reads,['gp9:front:r26.4:IN','gp9:grid:r26.4:IN']);
   assert.equal(grid.country,'IN');
   assert.equal(grid.build,first.buildVersion);
   assert.equal(grid.history,undefined);
@@ -123,7 +123,7 @@ test('Cron publishes a small homepage and a streamable price grid without exposi
   assert.equal(grid.gridPrices['aaa-1151640'],undefined);
   assert.equal(grid.ssrLiveMap['aaa-1151640'],undefined);
   assert.deepEqual(requests,[]);
-  data.get('gp9:grid:r26.3:IN').metadata.until=Date.now()-1;
+  data.get('gp9:grid:r26.4:IN').metadata.until=Date.now()-1;
   const revalidated=await get('/edge-api/grid?country=IN');
   assert.equal(revalidated.headers.get('X-GP-Grid'),'fallback');
   const {at,until,...expected}=grid;
@@ -142,7 +142,7 @@ test('the scheduled markup and grid both stop serving a sale at its exact deadli
   await kv.put('gp9:catalog:IN',JSON.stringify({offers}));
   await worker.scheduled({},env,ctx);
   requests.length=0;
-  const front=JSON.parse(data.get('gp9:front:r26.3:IN').value);
+  const front=JSON.parse(data.get('gp9:front:r26.4:IN').value);
   assert.ok(front.html.includes('data-games-grid'));
   assert.equal(front.until,now+10_000);
   const page=await (await get('/?country=IN')).text();
@@ -176,7 +176,7 @@ test('a failed optional cache write leaves the saved snapshot and the other view
     return put(k,...args);
   };
   await worker.scheduled({},env,ctx);
-  assert.equal(JSON.parse(data.get('gp9:catalog:IN').value).status.build,'r26.3');
+  assert.equal(JSON.parse(data.get('gp9:catalog:IN').value).status.build,'r26.4');
   requests.length=0;
   const page=boot(await (await get('/?country=IN')).text());
   assert.equal(page.ssrLiveMap[titleId].steam.price,2.25);

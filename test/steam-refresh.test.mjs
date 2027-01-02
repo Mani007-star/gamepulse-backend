@@ -195,13 +195,16 @@ test('scheduled runs record feed health and net Steam coverage without triggerin
   globalThis.caches={default:{match:async()=>null,put:async()=>{}}};
   const quote={verified:true,verifiedAt:stamp(),price:2.25,regular:3,currency:'INR',country:'IN',
     productId:'1245620',url:'https://store.steampowered.com/app/1245620/'};
+  const epic={verified:true,verifiedAt:stamp(),expiresAt:new Date(Date.now()+1800000).toISOString(),
+    productId:'11111111-2222-3333-4444-555555555555',epicSlug:'slay-the-princess-the-pristine-cut',
+    matchedSteamId:'1989270',price:5,currency:'INR',country:'IN',url:'https://store.epicgames.com/en-US/p/slay-the-princess'};
   let available=true;
   t.mock.method(globalThis,'fetch',async url=>{
     const target=new URL(url);
     calls.push(target);
     if(available&&target.pathname==='/api/catalog/live-prices'&&target.searchParams.get('country')==='IN'){
-      return Response.json({country:'IN',bySlug:{'elden-ring':{stores:{steam:quote}}},
-        coverage:{steam:1,epic:0},epicRefresh:{directError:'HTTP_403',backup:{regionalPrices:42,loading:true}},pendingStores:['steam'],steamRefresh:{loading:true,empty:2}});
+      return Response.json({country:'IN',bySlug:{'elden-ring':{stores:{steam:quote}},[epic.epicSlug]:{stores:{epic}}},
+        coverage:{steam:1,epic:1},epicRefresh:{directError:'HTTP_403',backup:{regionalPrices:42,loading:true,renewalDue:39,renewed:32,added:3}},pendingStores:['steam'],steamRefresh:{loading:true,empty:2}});
     }
     if(target.pathname.includes('IStoreBrowseService'))return empty();
     return new Response(null,{status:503});
@@ -213,12 +216,16 @@ test('scheduled runs record feed health and net Steam coverage without triggerin
     return r.json();
   };
   const first=await status();
-  assert.equal(first.snapshotBuild,'r26.3');
+  assert.equal(first.snapshotBuild,'r26.4');
   assert.equal(first.steamRefresh.backend,'loading');
   assert.equal(first.epicRefresh.backend,'loading');
   assert.equal(first.epicRefresh.directError,'HTTP_403');
   assert.equal(first.epicRefresh.backupPrices,42);
-  assert.equal(first.epicRefresh.saved,0);
+  assert.equal(first.epicRefresh.saved,1);
+  assert.equal(first.epicRefresh.renewed,32);
+  assert.equal(first.epicRefresh.renewalDue,39);
+  assert.equal(first.epicRefresh.added,3);
+  assert.equal(first.epicRefresh.expiringWithinHour,1);
   assert.equal(first.steamRefresh.backendPrices,1);
   assert.equal(first.steamRefresh.emptyBatches,2);
   assert.equal(first.steamRefresh.saved,1);
