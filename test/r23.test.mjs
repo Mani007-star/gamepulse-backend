@@ -1,3 +1,4 @@
+import {homeData} from './home-data.mjs';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -22,13 +23,13 @@ function setup(t,offers={},history={}){
   t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:503}));
   globalThis.caches={default:{match:async()=>undefined,put:async()=>{}}};
   const get=path=>worker.fetch(new Request('https://example.org'+path),env,ctx);
-  return {get,saved,sync:()=>worker.scheduled({},env,ctx)};
+  return {get,env,saved,sync:()=>worker.scheduled({},env,ctx)};
 }
 
 test('the 400 additions have unique Steam IDs and stable game routes, without prices',async t=>{
   const {get}=setup(t);
   const html=await (await get('/')).text();
-  const boot=JSON.parse(html.match(/id="gp-ssr-data"[^>]*>(.*?)<\/script>/s)[1]);
+  const boot=await homeData(html,worker);
   assert.equal(boot.catalog.length,1500);
   assert.equal(collection.length,400);
   assert.equal(new Set(collection.map(g=>g.steamAppId)).size,400);
@@ -96,7 +97,7 @@ test('wrong product IDs and foreign currency are rejected for additions',async t
 // Run the actual rendered search and price code against lightweight form controls.
 test('homepage search supports abbreviations, filters, saved games, regional prices and sorting',async t=>{
   const other=collection[0];
-  const {get}=setup(t,{
+  const {get,env}=setup(t,{
     [id]:{steam:quote(game,{trackedLow:2})},
     ['aaa-'+other.steamAppId]:{steam:quote(other,{price:3})}
   });
@@ -111,7 +112,7 @@ test('homepage search supports abbreviations, filters, saved games, regional pri
         classList:{toggle(){},add(){}}};
     }
   };
-  document.getElementById('gp-ssr-data').textContent=html.match(/id="gp-ssr-data"[^>]*>(.*?)<\/script>/s)[1];
+  document.getElementById('gp-ssr-data').textContent=JSON.stringify(await homeData(html,worker,env));
   const script=app.slice(0,app.indexOf('function redraw(reset)'))+
     'buildIndex();return function(query,mode,region,saved){gridQuery=query;gridMode=mode;state.regionCode=region;state.showingLibrary=!!saved;state.library=saved||[];return gameList().map(g=>g.slug)};})()';
   const list=new Function('window','document','URLSearchParams','return '+script.trim())({location:{search:''}},document,URLSearchParams);

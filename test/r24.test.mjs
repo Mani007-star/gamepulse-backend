@@ -1,3 +1,4 @@
+import {homeData} from './home-data.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -75,9 +76,9 @@ test('production shell loads one feature image, provides valid local assets and 
   t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:503}));
   globalThis.caches={default:{match:async()=>null,put:async()=>{}}};
   const html=await (await worker.fetch(new Request('https://example.com/'),{}, {waitUntil:p=>p.catch(()=>{})})).text();
-  const boot=JSON.parse(html.match(/id="gp-ssr-data"[^>]*>(.*?)<\/script>/s)[1]);
+  const boot=await homeData(html,worker);
   const slides=JSON.parse(html.match(/id="gpSlides">(.*?)<\/script>/s)[1]);
-  assert.equal(boot.buildVersion,'r26');
+  assert.equal(boot.buildVersion,'r26.1');
   assert.equal(new Set(boot.gridIds).size,1500);
   assert.equal(boot.gridIds.length,1500);
   assert.deepEqual(new Set(boot.gridIds),new Set(boot.catalog.map(g=>g.id)));

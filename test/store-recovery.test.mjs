@@ -1,3 +1,4 @@
+import {homeData} from './home-data.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {steamPrice,steamAlternative} from '../steam-pricing.mjs';
@@ -84,7 +85,7 @@ test('Steam ID corrections preserve existing catalogue IDs, console mappings and
   t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:503}));
   const response=await worker.fetch(new Request('https://example.org/'),{},{waitUntil:p=>p.catch(()=>{})});
   const html=await response.text();
-  const {catalog}=JSON.parse(html.match(/id="gp-ssr-data"[^>]*>(.*?)<\/script>/s)[1]);
+  const {catalog}=await homeData(html,worker);
   for(const [slug,steam,id,consoleStore] of [
     ['call-of-duty-black-ops-6','4384550','aaa-2933620','ps'],
     ['death-stranding-2-on-the-beach','3280350','aaa-extra-78','ps'],

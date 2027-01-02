@@ -153,7 +153,7 @@ test('deals paginate actual discounts with a single set of filters, keeping libr
   const {get}=setup(t,data);
   const html=await (await get('/deals?country=IN')).text();
   const boot=JSON.parse(html.match(/id="gp-ssr-data"[^>]*>(.*?)<\/script>/s)[1]);
-  assert.equal(boot.buildVersion,'r26');
+  assert.equal(boot.buildVersion,'r26.1');
   assert.equal(boot.gridIds.length,30);
   assert.ok(!boot.gridIds.includes('aaa-'+examples[0].steamAppId));
   assert.equal((html.match(/data-game-card="1"/g)||[]).length,24);

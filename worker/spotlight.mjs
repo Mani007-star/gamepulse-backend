@@ -10,6 +10,7 @@ const features = [
   ['hades','Indie spotlight','Roguelike','Action']
 ];
 export const firstFeature = features[0][0];
+export const featuredSlugs = features.map(([slug]) => slug);
 
 const firstRow = ['cyberpunk-2077','red-dead-redemption-2','god-of-war','hollow-knight'];
 const illustrated = new Set([...firstRow, ...features.map(([slug]) => slug)]);

@@ -1,3 +1,4 @@
+import {homeClient} from './home-client.mjs';
 import {historyFacts,dealOffer} from './deal-views.mjs';
 import {collection} from './collection.mjs';
 import {releases} from './releases.mjs';
@@ -6,7 +7,8 @@ import { libraryShell } from './library.mjs';
 import { historyMarkup } from './history.mjs';
 import { detailHero, digitalPanel, alertControls } from './detail.mjs';
 import { navigation, icon } from './navigation.mjs';
-import { showcase, firstFeature, homeOrder, homeCard, cardArt, fullArt } from './spotlight.mjs';
+import { showcase, firstFeature, featuredSlugs, homeOrder, homeCard, cardArt, fullArt } from './spotlight.mjs';
+import { packGrid, publishViews, readFront, readGrid, publicKey, cachedView, saveView } from './catalogue-cache.mjs';
 import { catalogueTools, client } from './showroom.mjs';
 import {priceInsight,recordedLow,alertState,searchKey,adviceMarkup} from './insights.mjs';
 import {recordChanges,describeChanges} from './coverage-changes.mjs';
@@ -22,7 +24,7 @@ const DEFAULT_BACKEND_URL = 'https://gamepulse-backend-ycvb.onrender.com';
 const DEFAULT_FALLBACK_COUNTRY = 'IN';
 const MIN_INDEXABLE_PSEO_GAMES = 3;
 const GOOGLE_SITE_VERIFICATION_TOKEN = 'cnETD4-Ok6V33SLq3oYhHySgx-ccodfOnNGt4BHyroo';
-const BUILD_VERSION = 'r26';
+const BUILD_VERSION = 'r26.1';
 
 function getTodayIsoDate() {
   return new Date().toISOString().slice(0, 10);
@@ -1080,6 +1082,10 @@ for(const g of CATALOG){
   if(g.steamPackageId)g.storeNote='One bundle includes GTA III, Vice City and San Andreas. Prices are for all three games together.';
   if(['949230','1363080'].includes(g.steamAppId))g.storeNote='PC prices only. No standalone Xbox console purchase has been verified.';
 }
+const HOME_GAMES=homeOrder(CATALOG);
+const HOME_IDS=HOME_GAMES.map(g=>g.id);
+const HOME_FIRST=[...new Set([...HOME_GAMES.slice(0,24),...featuredSlugs.map(slug=>GAMES_BY_SLUG.get(slug))])];
+const HOME_FIRST_IDS=new Set(HOME_FIRST.map(g=>g.id));
 const CATEGORY_PAGES = {
   '/platform/pc': {
     title: 'PC Game Prices & Price History — Steam & Epic Games | GamePulse',
@@ -1311,10 +1317,11 @@ function combine(g,r,...sources){
 function hasOffer(row){
   return shops.some(k=>row?.[k])||!!row?.steamAlternative||!!row?.physical?.length;
 }
-function sanitizeMap(db,r){
+function sanitizeMap(db,r,games=CATALOG){
   const result={};
-  for(const g of CATALOG){
-    const row=combine(g,r,db?.[g.id]);
+  for(const g of games){
+    if(!db?.[g.id])continue;
+    const row=combine(g,r,db[g.id]);
     if(Object.keys(row).length)result[g.id]=row;
   }
   return result;
@@ -1396,22 +1403,42 @@ function completeCatalogue(db){
       (!g.stores.includes('xbox')||row.xbox)&&(g.steamAppId!=='3240220'||row.steam);
   });
 }
-function homeCacheSeconds(db){
-  if(!completeCatalogue(db))return 0;
-  let limit=Date.now()+60000;
-  for(const row of Object.values(db))for(const key of shops){
-    const o=row[key];if(!o)continue;
-    limit=Math.min(limit,Date.parse(o.verifiedAt)+21600000);
-    const end=offerExpiry(o);
-    if(end)limit=Math.min(limit,Date.parse(end));
+function scheduledMarket(region,env){
+  return ['IN','US',String(env?.DEFAULT_COUNTRY||'').toUpperCase()].includes(region.code);
+}
+
+function renderHomeMain(region,liveMap){
+  const spotlight=GAMES_BY_SLUG.get(firstFeature);
+  const spotlightOffers=buildSsrGameOffers(spotlight,region,liveMap[spotlight.id]||{});
+  const games=HOME_GAMES;
+  return `
+    ${showcase(GAMES_BY_SLUG,spotlightOffers,region,formatMoney,escapeHtml)}
+    ${libraryShell}
+    <section class="gp-shell gp-catalogue" aria-label="Game catalogue">
+      ${catalogueTools(games.length,region)}
+      <div data-games-grid="1" class="gp-grid">
+        ${games.slice(0,24).map((g, i) => renderGameCardHtml(g, region, i, {home:true, offers:buildSsrGameOffers(g, region, liveMap[g.id] || {})})).join('')}
+      </div>
+      ${moreButton(games.length,false,true)}
+    </section>
+  `;
+}
+
+// The first page never starts a store refresh. During rollout the old snapshot
+// can still supply the first cards without validating the entire catalogue.
+async function homeContent(region,env){
+  const code=region.code;
+  let raw;
+  if(scheduledMarket(region,env)&&env?.GAMEPULSE_PRICES){
+    const view=await readFront(env.GAMEPULSE_PRICES,BUILD_VERSION,code);
+    if(view?.html&&view.until>Date.now())return {liveMap:view.offers,ssrMainHtml:view.html};
+    raw=view?.offers||(await snapshotData(region,env))?.offers;
   }
-  return Math.max(0,Math.floor((limit-Date.now())/1000));
+  if(!raw)raw=await cachedJSON(catalogKey(code))||await cachedJSON(backupKey(code));
+  const liveMap=sanitizeMap(raw,region,HOME_FIRST);
+  return {liveMap,ssrMainHtml:renderHomeMain(region,liveMap)};
 }
-function readySnapshot(db){
-  const rows=Object.values(db);
-  return rows.length>=CATALOG.length*0.95&&rows.filter(r=>r.steam).length>=490&&
-    rows.filter(r=>r.xbox).length>=290&&rows.filter(r=>r.ps).length>=280&&rows.some(r=>r.epic);
-}
+
 function lookupTTL(db){
   const rows=Object.values(db);
   const count=k=>rows.filter(r=>r[k]&&Date.now()-Date.parse(r[k].verifiedAt)<3600000).length;
@@ -1424,7 +1451,9 @@ async function saveRegion(region,db){
   await Promise.all([cacheJSON(backupKey(region.code),db,21600),cacheJSON(catalogKey(region.code),db,lookupTTL(db))]);
 }
 async function fetchUnifiedCatalogLiveMap(region,...args){
-  const db=await loadRegionalOffers(region,...args);
+  return displayOffers(region,await loadRegionalOffers(region,...args));
+}
+function displayOffers(region,db){
   let display=db;
   for(const slug of epicEditions.keys()){
     const game=GAMES_BY_SLUG.get(slug);
@@ -1435,34 +1464,51 @@ async function fetchUnifiedCatalogLiveMap(region,...args){
   }
   return display;
 }
-async function loadRegionalOffers(region,backendUrl,ctx,timeoutMs=2800,env=null,forceRefresh=false,focus=null,snapshotTask=null){
+async function loadRegionalOffers(region,backendUrl,ctx,timeoutMs=2800,env=null,focus=null,snapshotTask=null){
   const code=region.code;
-  let partial;
-  if(!forceRefresh){
-    const cached=await cachedJSON(catalogKey(code));
-    if(cached){
-      const current=sanitizeMap(cached,region);
-      if(readySnapshot(current)&&(!['IN','US'].includes(code)||completeCatalogue(current)))return current;
-      partial=current;
-    }
+  // Detail already has a per-game lookup. Limit the saved data it inspects
+  // to that title, its related edition and the six recommendations.
+  if(focus){
+    const games=[focus,...getSimilarGames(focus)];
+    const related=epicEditions.get(focus.slug)?.game;
+    if(related)games.push(related);
+    const saved=await snapshotTask;
+    const rows=saved?.offers||await cachedJSON(catalogKey(code))||await cachedJSON(backupKey(code));
+    return sanitizeMap(rows,region,games);
   }
-  const [previous,data]=await Promise.all([cachedJSON(backupKey(code)),snapshotTask||snapshotData(region,env)]);
-  const snapshot=sanitizeMap(data?.offers,region);
-  const seed=mergeOffers(region,partial,previous,snapshot);
+  if(scheduledMarket(region,env)){
+    const saved=await snapshotData(region,env);
+    if(saved?.offers){
+      const checked=sanitizeMap(saved.offers,region);
+      if(Object.values(checked).some(hasOffer))return checked;
+    }
+    // No usable KV data (including previews). A single backend lookup is
+    // enough. The full Steam, Epic, PS and Xbox batches belong to Cron.
+    const cached=sanitizeMap(await cachedJSON(catalogKey(code)),region);
+    if(Object.values(cached).some(hasOffer))return cached;
+    const fallback=sanitizeMap(await cachedJSON(backupKey(code)),region);
+    const prices=await refreshRegion(region,backendUrl,ctx,timeoutMs,env,fallback,true);
+    if(ctx?.waitUntil)ctx.waitUntil(saveRegion(region,prices));
+    return prices;
+  }
+  // Markets without a scheduled writer still refresh on demand.
+  const cached=await cachedJSON(catalogKey(code));
+  if(cached){
+    const current=sanitizeMap(cached,region);
+    if(Object.values(current).some(hasOffer))return current;
+  }
+  const seed=sanitizeMap(await cachedJSON(backupKey(code)),region);
   // Refresh a copy so late results cannot change a response while it renders.
   const progress={...seed};
   let publish;
   const firstPrices=new Promise(resolve=>{publish=resolve;});
   const job=refreshRegion(region,backendUrl,ctx,timeoutMs,env,progress,false,
-    !forceRefresh&&ctx?.waitUntil?publish:null).catch(()=>sanitizeMap(progress,region));
-  if(forceRefresh)return job;
+    ctx?.waitUntil?publish:null).catch(()=>sanitizeMap(progress,region));
   const save=job.then(db=>saveRegion(region,db)).catch(()=>{});
   if(!ctx?.waitUntil){await save;return job;}
   ctx.waitUntil(save);
-  // A missing offer elsewhere should not block a verified game.
-  if(focus&&canPreview(focus,region,seed))return seed;
   const rows=Object.values(seed);
-  if(!focus&&readySnapshot(seed))return seed;
+  if(rows.length>=CATALOG.length*0.95)return seed;
   // On a cold visit the storefront may still be filling. Send any verified
   // prices already collected, then allow the same job to complete off-page.
   let timer;
@@ -1685,7 +1731,10 @@ async function syncMarket(env,ctx,r,backendOnly){
   const nextSteamPage=await steamTask;
   const changes=recordChanges(previous,offers,CATALOG,shops,status);
   await kv.put(key,JSON.stringify({offers,history,changes,status,steamPage:nextSteamPage,attempts,cursor:nextCursor}));
-  await saveRegion(r,offers);
+  await Promise.all([
+    saveRegion(r,offers),
+    publishViews(kv,BUILD_VERSION,r.code,displayOffers(r,offers),HOME_FIRST_IDS,front=>renderHomeMain(r,front))
+  ]);
   console.log(JSON.stringify(status));
   return status;
 }
@@ -2505,9 +2554,13 @@ async function evaluateProgrammaticPage(pageDef, requestRegion, backendUrl, ctx,
   };
 }
 
+// These recommendations only depend on the versioned catalogue, never on
+// the visitor or the prices. Detail, streaming and page markup share them.
+const relatedGames=new WeakMap();
 function getSimilarGames(game, limit = 6) {
+  if(limit===6&&relatedGames.has(game))return relatedGames.get(game);
   const tags = new Set((game.tags || []).filter((t) => t !== 'aaa' && !/^\d{4}$/.test(t)));
-  return CATALOG
+  const result=CATALOG
     .filter((other) => other.id !== game.id)
     .map((other) => ({
       other,
@@ -2517,6 +2570,8 @@ function getSimilarGames(game, limit = 6) {
     .sort((a, b) => b.score - a.score || (b.other.players || 0) - (a.other.players || 0))
     .slice(0, limit)
     .map((x) => x.other);
+  if(limit===6)relatedGames.set(game,result);
+  return result;
 }
 
 // =========================================================================
@@ -2623,10 +2678,19 @@ Sitemap: ${baseUrl}/sitemap.xml
 // =========================================================================
 // 5. SERVER-SIDE RENDERED HTML SHELL & COMPONENTS
 // =========================================================================
-function moreButton(size,force=false){
+function moreButton(size,force=false,retry=false){
  return size>24||force?`<div class="flex flex-col items-center gap-3 py-5"><span id="gridStatus" class="text-sm text-slate-300" aria-live="polite">${Math.min(size,24)} of ${size} games</span>
+ ${retry?'<button type="button" id="retryCatalogue" class="gp-primary px-6 py-3 rounded-xl font-bold" hidden>Try again</button>':''}
  <button type="button" class="bg-indigo-600 hover:bg-indigo-500 text-white px-6 py-3 rounded-xl font-bold" id="moreGames"${size<=24?' hidden':''}>Show more games ↓</button></div>`:'';
 }
+function browserGame({artworkOverride,heroBlurb,...g}){
+  const row={...g,artworkUrl:cardArt(g.slug)||artworkOverride||getGameArtworkUrl(g)};
+  const art=fullArt(g.slug);
+  if(art)row.backdrop=art;
+  for(const key of Object.keys(row))if(row[key]==null||Array.isArray(row[key])&&!row[key].length)delete row[key];
+  return row;
+}
+
 function renderPageShell({
   gridIds=null,
   title,
@@ -2646,49 +2710,29 @@ function renderPageShell({
 }) {
   const safeJsonLd = JSON.stringify(jsonLdObj).replaceAll('<', '\\u003c');
   const isDiscovery=initialRoutePath==='/epic'||initialRoutePath==='/steam'||initialRoutePath.startsWith('/steam/');
-  const pageSet=gridIds?new Set(gridIds):null;
+  const progressive=initialRoutePath==='/'&&!!gridIds;
+  const pageSet=gridIds&&!progressive?new Set(gridIds):null;
   const focus=initialGameSlug&&GAMES_BY_SLUG.get(initialGameSlug);
-  const visible=focus?[focus,...getSimilarGames(focus,6)]:isDiscovery?[]:pageSet?CATALOG.filter(g=>pageSet.has(g.id)):CATALOG;
+  const visible=progressive?HOME_FIRST:focus?[focus,...getSimilarGames(focus,6)]:isDiscovery?[]:pageSet?CATALOG.filter(g=>pageSet.has(g.id)):CATALOG;
   // Direct game pages only use their own offers and the related cards.
   if(focus)ssrLiveMap=Object.fromEntries(visible.filter(g=>ssrLiveMap[g.id]).map(g=>[g.id,ssrLiveMap[g.id]]));
   const mappings=(source,key)=>isDiscovery?{}:focus?Object.fromEntries(visible.filter(g=>source[g[key]]).map(g=>[g[key],source[g[key]]])):source;
-  const shown=new Set(gridIds?.slice(0,24)||[]);
-  const gridPrices={};
-  if(pageSet){
-    const subset={};
-    for(const g of visible){
-      const row=ssrLiveMap[g.id];
-      if(!row)continue;
-      if(shown.has(g.id)||row.steamRestriction||row.epicRestriction||row.steamAlternative||row.epicAlternative){subset[g.id]=row;continue;}
-      const prices={};
-      for(const k of shops){
-        const o=row[k];if(!o?.verified)continue;
-        const fields=[o.price,o.regular,o.cut,o.verifiedAt,o.expiresAt,o.priceType,k==='epic'?o.url:null,o.matchedSteamId,o.psPlatformVersion,o.productId,o.historyLow,o.epicSlug,o.trackedLow,o.paidLow,o.movement,o.epicPurchaseVerified];
-        while(fields.length&&fields.at(-1)==null)fields.pop();
-        prices[k]=fields;
-      }
-      if(Object.keys(prices).length)gridPrices[g.id]=prices;
-    }
-    ssrLiveMap=subset;
-  }
+  const grid=pageSet
+    ?packGrid(Object.fromEntries(visible.filter(g=>ssrLiveMap[g.id]).map(g=>[g.id,ssrLiveMap[g.id]])),new Set(gridIds.slice(0,24)))
+    :{ssrLiveMap,gridPrices:{}};
   const bootPayload = JSON.stringify({
-    gridIds,gridPrices,
-    catalog: visible.map(({artworkOverride,heroBlurb,...g})=>{
-      const row={...g,artworkUrl:cardArt(g.slug)||artworkOverride||getGameArtworkUrl(g)};
-      const art=fullArt(g.slug);
-      if(art)row.backdrop=art;
-      for(const key of Object.keys(row))if(row[key]==null||Array.isArray(row[key])&&!row[key].length)delete row[key];
-      return row;
-    }),
+    gridIds,...grid,
+    registry:progressive?'/'+BUILD_VERSION+'/catalog.json':undefined,
+    catalog:visible.map(browserGame),
     regions: REGIONS,
     verifiedProductIds: mappings(VERIFIED_PRODUCT_IDS,'steamAppId'),
     verifiedSlugProductIds: mappings(VERIFIED_SLUG_PRODUCT_IDS,'slug'),
     blockedXboxAddonIds: Array.from(BLOCKED_XBOX_ADDON_IDS),
     blockedPhysicalRetailers: Array.from(BLOCKED_PHYSICAL_RETAILERS),
-    ssrLiveMap,
     buildVersion: BUILD_VERSION,
     initialGameSlug,
     initialRoutePath,
+    regionalSnapshot:Object.values(grid.ssrLiveMap).some(hasOffer)||Object.keys(grid.gridPrices).length>0,
     regionalListing: !lockedRegionCode && PROGRAMMATIC_PAGES_BY_PATH.has(initialRoutePath),
     regionCode: region.code,
     lockedRegionCode,
@@ -2736,7 +2780,7 @@ function renderPageShell({
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
   </style>
   <link rel="stylesheet" href="/r24/gamepulse.css" />
-  <link rel="stylesheet" href="/r25/pages.css" />
+  <link rel="stylesheet" href="/r25/pages.css?v=${BUILD_VERSION}" />
   <link rel="stylesheet" href="/r26/alerts.css" />
   <script defer src="/r25/history.js"></script>
   <script>
@@ -2915,7 +2959,7 @@ function renderPageShell({
       var VERIFIED_SLUG_IDS = boot.verifiedSlugProductIds || {};
       var BLOCKED_ADDON_IDS = new Set(boot.blockedXboxAddonIds || []);
       var BLOCKED_RETAILERS = boot.blockedPhysicalRetailers || [];
-      var BUILD_VER = boot.buildVersion || 'r26';
+      var BUILD_VER = boot.buildVersion || 'r26.1';
       var BACKEND_URL = stripTrailingSlashes(window.__GP_BACKEND_URL__ || '');
       var HAS_LIVE_BACKEND = Boolean(BACKEND_URL && BACKEND_URL.indexOf('localhost') === -1 && BACKEND_URL.indexOf('127.0.0.1') === -1);
 
@@ -2928,14 +2972,19 @@ function renderPageShell({
 
       // Keep offscreen quotes compact until a card, filter or alert needs them.
       // Coverage checks only need to know which stores the row contains.
+      var grids=new Map([[boot.regionCode,boot.gridPrices]]);
       function catalogueRow(id,reg) {
-        return state.liveCache[id+':'+reg.code] || (reg.code===boot.regionCode?boot.gridPrices?.[id]:null);
+        return state.liveCache[id+':'+reg.code] || grids.get(reg.code)?.[id];
       }
       function livePrices(g,reg) {
         var key=g.id+':'+reg.code;
         if(state.liveCache[key])return state.liveCache[key];
-        var compact=reg.code===boot.regionCode&&boot.gridPrices?.[g.id];
+        var compact=grids.get(reg.code)?.[g.id];
         if(!compact)return null;
+        grids.get(reg.code)[g.id]=null;
+        return state.liveCache[key]=unpackPrices(g,reg,compact);
+      }
+      function unpackPrices(g,reg,compact){
         var bucket={};
         Object.keys(compact).forEach(function(k){
           var a=compact[k];
@@ -2945,8 +2994,7 @@ function renderPageShell({
             epicSlug:a[11],trackedLow:a[12],paidLow:a[13],movement:a[14],epicPurchaseVerified:a[15],
             currency:reg.currency,bigId:k==='xbox'?a[9]:null,verified:true};
         });
-        boot.gridPrices[g.id]=null;
-        return state.liveCache[key]=bucket;
+        return bucket;
       }
 
       function getClientMapping(game) {
@@ -3287,6 +3335,7 @@ function renderPageShell({
         document.getElementById('gridStatus').textContent=list.length?Math.min(gridLimit,list.length)+' of '+list.length+' games':state.showingLibrary?'No saved games match this view.':
           dealView==='wishlist'&&!state.library.length?'Bookmark a game to track its deals here.':
           dealView?'No qualifying offers right now. Try another view or clear filters.':'No games match this search.';
+        homeProgress();
         updateVisibleCardsForRegion();
       }
       if(gridHost){
@@ -3296,6 +3345,7 @@ function renderPageShell({
           var g=bySlug.get(el.getAttribute('data-game-slug'));if(g)gridNodes.set(g.id,el);
         });
         more.addEventListener('click',function(){gridLimit+=24;redraw(false);});
+        if(boot.registry)document.getElementById('retryCatalogue').addEventListener('click',function(){hydrateUnifiedCatalog()});
       }
 
       function updateVisibleCardsForRegion(){
@@ -3703,6 +3753,7 @@ function renderPageShell({
         if(!document.hidden){if(filterActive()||gridMode!=='featured'||libraryMode==='sale'||boot.initialRoutePath==='/deals')redraw(false);else updateVisibleCardsForRegion()}
       },60000);
       var priceRetryTimer,priceGeneration=0;
+      ${homeClient}
       // Recheck saved targets on visible catalogue pages at the normal refresh cadence.
       if(gridHost){
         var lastAlertCheck=Date.now();
@@ -3722,6 +3773,9 @@ function renderPageShell({
         attempt=Number(attempt)||0;
         clearTimeout(priceRetryTimer);
         var generation=++priceGeneration;
+        if(boot.initialGameSlug)return;
+        if(boot.registry)return hydrateHome(reg,generation,attempt);
+        if(!refreshTargets&&!attempt&&boot.regionCode===reg.code&&boot.regionalSnapshot)return;
         var ids=boot.gridIds||CATALOG_LIST.map(function(g){return g.id;});
         function ready(){
           var available=ids.filter(function(id){
@@ -3736,10 +3790,10 @@ function renderPageShell({
         }
         if(!refreshTargets&&!attempt&&ready())return;
         function retry(){
-          if(generation!==priceGeneration||state.regionCode!==reg.code||attempt>=6||ready())return;
+          if(generation!==priceGeneration||state.regionCode!==reg.code||attempt>=2||ready())return;
           priceRetryTimer=setTimeout(function(){
             if(generation===priceGeneration&&state.regionCode===reg.code)hydrateUnifiedCatalog(attempt+1);
-          },[3000,8500,15000,24000,35000,50000][attempt]);
+          },[3000,8500][attempt]);
         }
         var psOnly=field==='ps'||(!field&&ids.length>200&&ids.filter(function(id){
           var row=catalogueRow(id,reg);
@@ -4630,7 +4684,7 @@ function canPreview(game,region,map){
 
 async function handleGamePage(game, baseUrl, backendUrl, region, ctx, env = null) {
   const snapshotTask=snapshotData(region,env);
-  const catalogTask=fetchUnifiedCatalogLiveMap(region,backendUrl,ctx,2800,env,false,game,snapshotTask);
+  const catalogTask=fetchUnifiedCatalogLiveMap(region,backendUrl,ctx,2800,env,game,snapshotTask);
   const steamTask=game.steamAppId?steamRead(backendUrl,'game/'+game.steamAppId+'?country='+region.code,240):null;
   const all=Promise.all([
     detail(game,region,backendUrl,ctx,env,catalogTask,steamTask),steamTask,historyBlock(game,region,env,snapshotTask),catalogTask
@@ -4980,12 +5034,30 @@ export default {
           })):null,
           complete:completeCatalogue(offers)},statusHeaders);
       }
+      // Also used by the build to publish a cacheable, price-free static file.
+      if(cleanPath==='/edge-api/registry'&&request.method==='GET'){
+        return Response.json({build:BUILD_VERSION,catalog:CATALOG.map(browserGame)},
+          {headers:{'Cache-Control':'no-store','X-Robots-Tag':'noindex'}});
+      }
+      if(cleanPath==='/edge-api/grid'&&request.method==='GET'){
+        const headers={'Cache-Control':'private, no-store','Content-Type':'application/json','X-Robots-Tag':'noindex'};
+        const body=await readGrid(env.GAMEPULSE_PRICES,BUILD_VERSION,region.code);
+        if(body)return new Response(body,{headers:{...headers,'X-GP-Grid':'prepared'}});
+        // During deploys and sale transitions, share only a freshly checked fallback.
+        const key=publicKey(request,url,ctx,BUILD_VERSION,'grid',region.code);
+        const hit=await cachedView(key,'X-GP-Grid');
+        if(hit)return hit;
+        const db=await fetchUnifiedCatalogLiveMap(region,backendUrl,ctx,4000,env);
+        const json=JSON.stringify({country:region.code,build:BUILD_VERSION,...packGrid(db,HOME_FIRST_IDS)});
+        if(Object.values(db).some(hasOffer))saveView(ctx,key,json,headers,db);
+        return new Response(json,{headers:{...headers,'X-GP-Grid':'fallback'}});
+      }
       if(cleanPath.startsWith('/edge-api/')){
         const single=cleanPath==='/edge-api/detail';
         const game=GAMES_BY_SLUG.get(url.searchParams.get('slug'));
         if(request.method!=='GET'||(single?!game:cleanPath!=='/edge-api/catalog'))return new Response('Not found',{status:404});
         const snapshotTask=single?snapshotData(region,env):null;
-        const catalogTask=fetchUnifiedCatalogLiveMap(region,backendUrl,ctx,single?2800:4000,env,false,single?game:null,snapshotTask);
+        const catalogTask=fetchUnifiedCatalogLiveMap(region,backendUrl,ctx,single?2800:4000,env,single?game:null,snapshotTask);
         const [db,chart]=await Promise.all([single?detail(game,region,backendUrl,ctx,env,catalogTask):catalogTask,single?historyBlock(game,region,env,snapshotTask):""]);
         const offers=single?db:url.searchParams.get('store')==='ps'
           ?Object.fromEntries(Object.entries(db).filter(([,row])=>row.ps).map(([id,row])=>[id,{ps:row.ps}])):db;
@@ -5182,22 +5254,11 @@ export default {
         const homeTitle = 'GamePulse — PC, PS5 & Xbox Game Price Comparison & Price History';
         const homeDesc = 'Compare PC, PS5, Xbox and local physical disc game prices across Steam, Epic Games, PlayStation Store and Xbox Store. Track historical prices and price drops on GamePulse.';
         const isAdmin = url.searchParams.get('admin') === '1';
-        const cacheHome=request.method==='GET'&&!isAdmin&&[...url.searchParams.keys()].every(k=>k==='country')&&
-          !request.headers.has('Authorization')&&!request.headers.has('Cookie')&&ctx?.waitUntil;
-        const pageKey=new Request(url.origin+'/.gp-cache/'+BUILD_VERSION+'/home/'+region.code);
-        if(cacheHome){
-          try{
-            const hit=await caches.default.match(pageKey);
-            if(hit&&Number(hit.headers.get('X-GP-Until'))>Date.now()){
-              const headers=new Headers(hit.headers);
-              headers.set('Cache-Control','private, no-store');
-              headers.set('X-GP-Home','hit');
-              return new Response(hit.body,{headers});
-            }
-          }catch{}
-        }
+        const pageKey=publicKey(request,url,ctx,BUILD_VERSION,'home',region.code);
+        const hit=await cachedView(pageKey,'X-GP-Home');
+        if(hit)return hit;
 
-        const liveMap = await fetchUnifiedCatalogLiveMap(region, backendUrl, ctx, 2800, env);
+        const {liveMap,ssrMainHtml}=await homeContent(region,env);
 
         const jsonLdObj = {
           '@context': 'https://schema.org',
@@ -5221,27 +5282,12 @@ export default {
           ],
         };
 
-        const spotlight = GAMES_BY_SLUG.get(firstFeature);
-        const spotlightOffers = buildSsrGameOffers(spotlight, region, liveMap[spotlight.id] || {});
-        const games = homeOrder(CATALOG);
-        const ssrMainHtml = `
-          ${showcase(GAMES_BY_SLUG,spotlightOffers,region,formatMoney,escapeHtml)}
-          ${libraryShell}
-          <section class="gp-shell gp-catalogue" aria-label="Game catalogue">
-            ${catalogueTools(games.length,region)}
-            <div data-games-grid="1" class="gp-grid">
-              ${games.slice(0,24).map((g, i) => renderGameCardHtml(g, region, i, {home:true, offers:buildSsrGameOffers(g, region, liveMap[g.id] || {})})).join('')}
-            </div>
-            ${moreButton(games.length)}
-          </section>
-        `;
-
         const html = renderPageShell({
-          gridIds:games.map(g=>g.id),
+          gridIds:HOME_IDS,
           title: homeTitle,
           description: homeDesc,
           canonical,
-          ogImage: getGameArtworkUrl(spotlight),
+          ogImage: getGameArtworkUrl(GAMES_BY_SLUG.get(firstFeature)),
           jsonLdObj,
           noindex: isAdmin,
           ssrMainHtml,
@@ -5253,12 +5299,7 @@ export default {
         });
 
         const headers={'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store'};
-        const ttl=cacheHome?homeCacheSeconds(liveMap):0;
-        if(ttl>0){
-          headers['X-GP-Home']='miss';
-          const copy=new Response(html,{headers:{...headers,'Cache-Control':'public, max-age='+ttl,'X-GP-Until':String(Date.now()+ttl*1000)}});
-          ctx.waitUntil(Promise.resolve().then(()=>caches.default.put(pageKey,copy)).catch(()=>{}));
-        }
+        if(Object.values(liveMap).some(hasOffer)&&saveView(ctx,pageKey,html,headers,liveMap))headers['X-GP-Home']='miss';
         return new Response(html,{headers});
       }
 

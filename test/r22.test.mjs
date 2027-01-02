@@ -1,3 +1,4 @@
+import {homeData} from './home-data.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker/worker.mjs';
@@ -28,7 +29,7 @@ function setup(t, offers={}, fetcher=async()=>new Response(null,{status:503})){
 test('1,500 unique pages include the new Steam listings from discovery',async t=>{
   const {get}=setup(t);
   const html=await (await get('/')).text();
-  const boot=JSON.parse(html.match(/id="gp-ssr-data"[^>]*>(.*?)<\/script>/s)[1]);
+  const boot=await homeData(html,worker);
   assert.equal(boot.gridIds.length,1500);
   assert.equal(new Set(boot.gridIds).size,1500);
   assert.equal(new Set(boot.catalog.map(g=>g.slug)).size,1500);

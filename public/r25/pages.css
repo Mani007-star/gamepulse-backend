@@ -199,7 +199,9 @@
 .watch-actions [data-target-game]:hover{background:#275353}
 .watch-actions [data-del-alert]:hover{background:#451c24;color:#ffa1af}
 .vault-empty{border:1px dashed #394651;text-align:center;font-size:15px;color:#bfccd6;padding:45px 18px;border-radius:16px}
-.gp-grid>.gp-tile:nth-child(n+9){content-visibility:auto;contain-intrinsic-block-size:auto 205px}
+/* The cover reserves its own aspect ratio. Skipping the whole tile with a
+   guessed height moved the pagination button between touch and click. */
+.gp-grid>.gp-tile:nth-child(n+9) .gp-cover{content-visibility:auto}
 @media(max-width:1100px){
   .lab-quote{gap:8px}
   .lab-amount s{display:none}
@@ -220,7 +222,6 @@
   .collection-stack{width:48%}
   .collection-copy{max-width:54%}
   .watch-card{gap:13px;grid-template-columns:96px minmax(0,1.3fr) minmax(0,1fr) auto}
-  .gp-grid>.gp-tile:nth-child(n+9){contain-intrinsic-block-size:auto 180px}
 }
 @media(max-width:760px){
   #alertsCount{right:0}
@@ -299,7 +300,6 @@
   .watch-card small{font-size:12px}
   .watch-actions{grid-column:1/-1;justify-content:flex-end}
   .watch-actions [data-target-game]{flex:1}
-  .gp-grid>.gp-tile:nth-child(n+9){contain-intrinsic-block-size:auto 138px}
 }
 @media(max-width:365px){
   .lab-amount small{max-width:111px}
