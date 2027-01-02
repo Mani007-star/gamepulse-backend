@@ -1,11 +1,11 @@
 import {readStore, batchSize, storeError} from '../epic-pricing.mjs';
-import {browseURL, steamPrice, steamAlternative, steamRestriction} from '../steam-pricing.mjs';
+import {browseURL, steamPrice, steamAlternative, steamRestriction, steamRetryAt} from '../steam-pricing.mjs';
 
 export async function steamRecovery(games,region,request=fetch){
   const ids=games.map(g=>g.steamAppId);
   if(!ids.length)return {};
   const response=await request(browseURL(ids,region.code),{signal:AbortSignal.timeout(3500)});
-  if(!response.ok)throw Object.assign(Error('Steam lookup failed'),{status:response.status});
+  if(!response.ok)throw Object.assign(Error('Steam lookup failed'),{status:response.status,retryAt:steamRetryAt(response)});
   const items=(await response.json()).response?.store_items;
   if(!Array.isArray(items))throw Error('Missing store results');
   const result={};
@@ -34,32 +34,81 @@ export function validAlternative(id,o,region){
     age>=-300000 && age<21600000 && (!o.expiresAt||Date.parse(o.expiresAt)>Date.now());
 }
 
-// Bound scheduled subrequests across markets. A rotating offset prevents a
-// permanently missing listing from monopolizing the first batch.
+// One 40-game call per quarter hour covers at most 960 games in six
+// hours. Use a second call for larger catalogues, and a third only when
+// there are many gaps or imminent deadlines. Always rotate some slots.
+function steamQueue(eligible,map,now,previous,info){
+  // Separate cursors stop permanently missing titles from taking the same
+  // priority slots while the ordinary refresh moves through other games.
+  const missing=[],urgent=[],rolling=[];
+  for(const [index,game] of eligible.entries()){
+    const row=map[game.id];
+    const offer=row?.steam||row?.steamAlternative||row?.steamRestriction;
+    const age=now-Date.parse(offer?.verifiedAt);
+    const deadline=offer?.expiresAt?Date.parse(offer.expiresAt):Infinity;
+    if(!offer)missing.push(index);
+    else if(age>=5*3600000||deadline<=now+30*60000)urgent.push(index);
+    else if(age>=3600000)rolling.push(index);
+  }
+  info.missing=missing.length;
+  info.urgent=urgent.length;
+  info.directRestored=0;
+  const limit=eligible.length<=800?40:missing.length+urgent.length>80?120:80;
+  // Reserve a quarter for ordinary prices and a quarter for expiring
+  // prices. Reassign spare slots to the backlog in the same request.
+  const reserve=Math.min(rolling.length,limit/4);
+  const gaps=Math.min(missing.length,limit-reserve-Math.min(urgent.length,limit/4));
+  const expiring=Math.min(urgent.length,limit-reserve-gaps);
+  const selected=[];
+  function take(queue,count,cursor){
+    const start=previous?.[cursor]??info.next;
+    const first=Math.max(0,queue.findIndex(i=>i>=start));
+    for(let i=0;i<Math.min(queue.length,count);i++){
+      const index=queue[(first+i)%queue.length];
+      selected.push({game:eligible[index],index,cursor});
+    }
+  }
+  take(missing,gaps,'missingNext');
+  take(urgent,expiring,'urgentNext');
+  take(rolling,limit-gaps-expiring,'next');
+  return selected;
+}
+
 export async function recoverMarket(catalog,map,region,previous,merge,request=fetch){
   const stats={};
+  const now=Date.now();
   for(const store of ['steam','epic']){
     const eligible=catalog.filter(g=>store==='steam'?g.steamAppId:g.stores.includes('epic'));
     const start=previous?.[store]?.next||0;
-    const limit=store==='steam'?40:batchSize*4;
-    const pending=eligible.slice(start).concat(eligible.slice(0,start)).filter(g=>{
-      const row=map[g.id];
-      const offer=row?.[store]||(store==='steam'&&(row?.steamAlternative||row?.steamRestriction));
-      return !offer||Date.now()-Date.parse(offer.verifiedAt)>=3600000;
-    });
-    // Leave room in the same single Steam call for missing visibility records.
-    // Keep at least 30 rolling slots, even when hundreds of titles are new.
-    const priority=store==='steam' && pending.length>limit ? pending.filter(g=>{
-      const row=map[g.id];
-      return !row?.steam&&!row?.steamAlternative&&!row?.steamRestriction;
-    }).slice(0,10) : [];
-    const selected=priority.concat(pending.filter(g=>!priority.includes(g))).slice(0,limit);
     const info=stats[store]={requested:0,matched:0,next:start};
+    let selected;
+    if(store==='steam'){
+      const prior=previous?.steam;
+      info.missingNext=prior?.missingNext??start;
+      info.urgentNext=prior?.urgentNext??start;
+      selected=steamQueue(eligible,map,now,prior,info);
+      if(Date.parse(previous?.steam?.retryAt)>now){
+        info.retryAt=previous.steam.retryAt;
+        info.error=previous.steam.error;
+        continue;
+      }
+    }else{
+      selected=eligible.slice(start).concat(eligible.slice(0,start)).filter(g=>{
+        const offer=map[g.id]?.epic;
+        return !offer||now-Date.parse(offer.verifiedAt)>=3600000;
+      }).slice(0,batchSize*4);
+    }
     const size=store==='steam'?40:batchSize;
     for(let i=0;i<selected.length;i+=size){
-      const group=selected.slice(i,i+size);
+      const batch=selected.slice(i,i+size);
+      let group=batch;
+      if(store==='steam'){
+        // Advance only attempted batches, including a rate-limited attempt.
+        for(const {cursor,index} of batch)info[cursor]=(index+1)%eligible.length;
+        group=batch.map(item=>item.game);
+        if(!batch.some(item=>item.cursor==='next'))info.next=(batch.at(-1).index+1)%eligible.length;
+      }else info.next=(eligible.indexOf(group.at(-1))+1)%eligible.length;
       info.requested+=group.length;
-      info.next=(eligible.indexOf(group.at(-1))+1)%eligible.length;
       try{
         const steam=store==='steam'?await steamRecovery(group,region,request):{};
         const epic=store==='epic'?await readStore(group,region.code,region.currency,request,(g,epicRestriction)=>{
@@ -69,12 +118,21 @@ export async function recoverMarket(catalog,map,region,previous,merge,request=fe
           const quote=epic.find(o=>o.epicSlug===g.slug);
           const row=quote?{epic:quote}:steam[g.steamAppId];
           if(!row)continue;
+          const prior=map[g.id]?.[store];
           map[g.id]=merge(g,region,map[g.id],row);
-          if(map[g.id][store])info.matched++;
+          const accepted=map[g.id][store];
+          if(accepted&&row[store]&&accepted.verifiedAt===row[store].verifiedAt){
+            info.matched++;
+            if(store==='steam'&&!prior)info.directRestored++;
+          }
         }
       }catch(error){
         info.error=storeError(error);
-        if(error.status===429 || (store==='epic' && error.status===403))break;
+        if(store==='steam'){
+          if(error.retryAt)info.retryAt=new Date(error.retryAt).toISOString();
+          break;
+        }
+        if(error.status===429||error.status===403)break;
       }
     }
   }

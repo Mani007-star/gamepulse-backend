@@ -1,13 +1,14 @@
 import { addEpicMatches, exactGame, lookupTitles, regionalMatches, publicEpicDeal } from './epic-backup.mjs';
 import { epicListings as reviewedEpicListings, requiresEpicPurchaseCheck, epicReviewReason, indiaEpicEdition, indiaProducts } from './epic-listings.mjs';
-import { steamCorrections, browseURL, steamPrice, steamAlternative, steamRestriction } from './steam-pricing.mjs';
+import { steamCorrections, browseURL, steamPrice, steamAlternative, steamRestriction, steamRetryAt } from './steam-pricing.mjs';
+import { createSteamCatalogue } from './steam-catalogue.mjs';
 import { createStoreCache, titleKey } from './epic-pricing.mjs';
 import { collection } from './worker/collection.mjs';
 import { releases } from './worker/releases.mjs';
 import { additions } from './worker/catalogue.mjs';
 /**
  * GamePulse Unified Real-Time Backend Server (Node.js + Express)
- * Build: r18-stores-r26.1
+ * Build: r18-stores-r26.2
  * ----------------------------------------------------------------
  * Features:
  *  1. Permanent Verified Product ID Registry (Steam AppID, Xbox BigID, PS Concept ID & Regional Product IDs)
@@ -72,7 +73,7 @@ const PORT = process.env.PORT || 3001;
 const ITAD_API_KEY = process.env.ITAD_API_KEY || '';
 const SERPAPI_KEY = process.env.SERPAPI_KEY || '';
 const DEFAULT_COUNTRY = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
-const BUILD_VERSION = 'r18-stores-r26.1';
+const BUILD_VERSION = 'r18-stores-r26.2';
 
 // =====================================================================
 // In-Memory TTL Cache (v8 — purged on restart & validated on read/write)
@@ -1510,11 +1511,11 @@ function steamStatus(){
     signals:s.changed,seedGames:steamSeeds.length,chartEntries:s.ranks.length,newReleases:s.releases.length,library:steamList('all').length};
 }
 function invalidateSteam(id){
+  if(VERIFIED_BY_STEAM_ID.has(id))steamCatalogue.invalidate(id);
   for(const country of Object.keys(PS_LOCALE_MAP)){
     steamState.prices.delete(country+':'+id);
     apiCache.delete('steam-visibility:'+country+':'+id);
     apiCache.delete('steam_single_v8:'+country+':'+id);
-    if(VERIFIED_BY_STEAM_ID.has(id))apiCache.delete('source:'+country+':steam');
   }
 }
 async function pollSteam(){
@@ -1624,8 +1625,10 @@ async function steamVisibility(ids,country) {
     const key='steam-visibility:'+country+':';
     const result=await shared(key+'group:'+group.join(','),async()=>{
       const r=await globalThis.fetch(browseURL(group,country),{signal:AbortSignal.timeout(4500)});
-      if(r.status===429)steamState.browsePause=Date.now()+300000;
-      if(!r.ok)return [];
+      if(!r.ok){
+        steamState.browsePause=Math.max(steamState.browsePause||0,steamRetryAt(r));
+        return [];
+      }
       const items=(await r.json())?.response?.store_items;
       if(!Array.isArray(items))return [];
       const out=[];
@@ -1647,25 +1650,24 @@ async function steamVisibility(ids,country) {
   }));
   return hits;
 }
+// Catalogue requests share a regional, per-app snapshot. Discovery and
+// single batches continue to use the same Steam validation rules.
+const steamCatalogue=createSteamCatalogue(VERIFIED_BY_STEAM_ID.keys(),regionalSteamBatch);
+function catalogueStatus(stats){
+  const now=Date.now();
+  return {...stats,
+    overviewPausedUntil:steamState.paused>now?new Date(steamState.paused).toISOString():null,
+    browsePausedUntil:steamState.browsePause>now?new Date(steamState.browsePause).toISOString():null};
+}
 async function regionalSteamBatch(ids,country){
- if(ids.length>80){
-  // Bound parallel calls to Steam as the catalogue grows.
-  const unique=[...new Set(ids)], records={};
-  let next=0;
-  async function consume(){
-    while(next<unique.length){
-      const group=unique.slice(next,next+80);
-      next+=80;
-      Object.assign(records,await regionalSteamBatch(group,country));
-    }
-  }
-  await Promise.all(Array.from({length:5},consume));
-  return records;
- }
   const currency=PS_LOCALE_MAP[country].currency;
   const [prices,visibility]=await Promise.all([
-    fetch('https://store.steampowered.com/api/appdetails?appids='+ids.join(',')+'&cc='+country+'&filters=price_overview')
-      .then(r=>{if(r.status===429)steamState.paused=Date.now()+300000;return r.ok?r.json():{};}).catch(()=>({})),
+    steamState.paused>Date.now()?{}:
+      fetch('https://store.steampowered.com/api/appdetails?appids='+ids.join(',')+'&cc='+country+'&filters=price_overview')
+        .then(r=>{
+          if(!r.ok)steamState.paused=Math.max(steamState.paused,steamRetryAt(r));
+          return r.ok?r.json():{};
+        }).catch(()=>({})),
     steamVisibility(ids,country)
   ]);
   const records={};
@@ -1733,7 +1735,7 @@ app.get('/api/health', (req, res) => {
     buildVersion: BUILD_VERSION,
     defaultCountry: DEFAULT_COUNTRY,
     steamConfigured:Boolean(STEAM_API_KEY),
-    steam: steamStatus(),
+    steam: {...steamStatus(),catalogue:catalogueStatus(steamCatalogue.snapshot(DEFAULT_COUNTRY).stats)},
     epic:{seedGames:epicSeeds.length,regionalPrices:getCached('epic-offers13:'+DEFAULT_COUNTRY)?.length||0,
       backupMatches:epicMatchCounts(DEFAULT_COUNTRY),
       lastRequest:epicStore.diagnostics(DEFAULT_COUNTRY),directTargets:epicEntries.length,directPrices:epicEntries.filter(e=>epicStore.get(DEFAULT_COUNTRY,e.slug)).length},
@@ -3929,7 +3931,7 @@ function source(country,name,load) {
     const time = new Date().toISOString();
     const data = await load().catch(()=>null);
     const result = {data,time};
-    const short = !data || !Object.keys(data).length || (name==='steam' && Object.keys(data).length<VERIFIED_BY_STEAM_ID.size*0.85);
+    const short = !data || !Object.keys(data).length;
     setCached(key,result,short ? 60000 : 600000);
     return result;
   });
@@ -4025,14 +4027,12 @@ app.get('/api/catalog/live-prices', async (req, res) => {
   try {
     const country = (req.query.country || DEFAULT_COUNTRY).toUpperCase();
     const backupTask=epicWarm(country);
-    const steamIds = VERIFIED_PRODUCT_REGISTRY.map(e=>e.steamAppId).filter(Boolean);
-
 
     const nowIso = new Date().toISOString();
     psExpansion(country);
     const tasks = {
       trilogy:source(country,"trilogy",()=>trilogyPrice(country)),
-      steam:source(country,'steam',()=>regionalSteamBatch(steamIds,country)),
+      steam:steamCatalogue.refresh(country).then(()=>true),
       xbox:catalogXbox(country),
       ps:source(country,'ps',()=>fetchPsDealsBatch(country)),
       epic:epicStore.refresh(country,epicEntries),
@@ -4044,8 +4044,17 @@ app.get('/api/catalog/live-prices', async (req, res) => {
     try {
       await Promise.race([complete,new Promise(resolve=>{timer=setTimeout(resolve,xboxSnapshot(country).length>120?400:1350);})]);
     } finally {clearTimeout(timer);}
-    const steam = results.steam;
-    const steamJson = steam?.data || {};
+    // Leave headroom for cold starts and transfer inside the 12-second Cron timeout.
+    // Interactive requests still return as soon as the normal deadline passes.
+    if(req.query.waitForSteam==='1'&&!results.steam){
+      const remaining=8000-(Date.now()-Date.parse(nowIso));
+      if(remaining>0){
+        try{
+          await Promise.race([tasks.steam,new Promise(resolve=>{timer=setTimeout(resolve,remaining);})]);
+        }finally{clearTimeout(timer);}
+      }
+    }
+    const {data:steamJson,stats}=steamCatalogue.snapshot(country);
     const xboxProducts = xboxSnapshot(country);
     const psDealsMap = {...results.ps?.data,...psExpansion(country)};
 
@@ -4073,7 +4082,7 @@ app.get('/api/catalog/live-prices', async (req, res) => {
             url: `https://store.steampowered.com/app/${entry.steamAppId}/`,
             verified: true,
             liveDirect: true,
-            verifiedAt: steamJson[entry.steamAppId].checked||steam.time,expiresAt:sPo.expiresAt,packageId:sPo.packageId,
+            verifiedAt: steamJson[entry.steamAppId].checked,expiresAt:sPo.expiresAt,packageId:sPo.packageId,
           };
         }
       }
@@ -4169,6 +4178,7 @@ app.get('/api/catalog/live-prices', async (req, res) => {
       verifiedAt: nowIso,
       bySlug,
     };
+    payload.steamRefresh=catalogueStatus(stats);
     payload.pendingStores = Object.keys(tasks).filter(k=>!results[k]||k==='ps'&&psRound.get(country)?.busy||k==='xbox'&&xboxState(country).loading);
     payload.coverage=Object.fromEntries(['steam','xbox','ps','epic'].map(k=>[k,Object.values(bySlug).filter(g=>g.stores[k]).length]));
     res.set('Cache-Control','no-store');
@@ -4287,7 +4297,7 @@ loadConsoleLows().then(() => {
         catalogXbox(country).catch(()=>{});
         psExpansion(country);
         epicWarm(country);
-        source(country,'steam',()=>regionalSteamBatch(VERIFIED_PRODUCT_REGISTRY.map(e=>e.steamAppId).filter(Boolean),country)).catch(()=>{});
+        steamCatalogue.refresh(country).catch(()=>{});
       },index*1500).unref();
     }
     console.log(`GamePulse Unified Backend (${BUILD_VERSION}) running on http://localhost:${PORT}`);

@@ -4,6 +4,6 @@
 /r25/*
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
   X-Content-Type-Options: nosniff
-/r26.1/catalog.json
+/r26.2/catalog.json
   Cache-Control: public, max-age=86400
   X-Content-Type-Options: nosniff
