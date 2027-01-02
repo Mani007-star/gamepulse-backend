@@ -24,7 +24,7 @@ const DEFAULT_BACKEND_URL = 'https://gamepulse-backend-ycvb.onrender.com';
 const DEFAULT_FALLBACK_COUNTRY = 'IN';
 const MIN_INDEXABLE_PSEO_GAMES = 3;
 const GOOGLE_SITE_VERIFICATION_TOKEN = 'cnETD4-Ok6V33SLq3oYhHySgx-ccodfOnNGt4BHyroo';
-const BUILD_VERSION = 'r26.2';
+const BUILD_VERSION = 'r26.3';
 
 function getTodayIsoDate() {
   return new Date().toISOString().slice(0, 10);
@@ -1518,7 +1518,7 @@ async function loadRegionalOffers(region,backendUrl,ctx,timeoutMs=2800,env=null,
     })]);
   }finally{clearTimeout(timer);}
 }
-async function refreshRegion(region,backendUrl,ctx,timeoutMs,env,resultMap,{backendOnly=false,publish=null,steamReport=null}={}){
+async function refreshRegion(region,backendUrl,ctx,timeoutMs,env,resultMap,{backendOnly=false,publish=null,steamReport=null,epicReport=null}={}){
   const countryCode=region.code;
   const cleanBackend = String(backendUrl || '').replace(/\/+$/, '');
   const hasBackend = Boolean(cleanBackend && !/^http:\/\/(localhost|127\.0\.0\.1)/i.test(cleanBackend));
@@ -1541,6 +1541,15 @@ async function refreshRegion(region,backendUrl,ctx,timeoutMs,env,resultMap,{back
         const json = await res.json();
         if (json?.bySlug&&(!json.country||json.country===countryCode)) {
           if(steamReport){
+            if(epicReport){
+              const backup=json.epicRefresh?.backup;
+              epicReport.backend=backup?.loading?'loading':'ready';
+              epicReport.backendPrices=json.coverage?.epic;
+              epicReport.backupPrices=backup?.regionalPrices;
+              epicReport.backupError=backup?.error;
+              epicReport.retryAt=backup?.retryAt;
+              epicReport.directError=json.epicRefresh?.directError;
+            }
             const run=json.steamRefresh;
             steamReport.backend=json.pendingStores?.includes('steam')||run?.loading?'loading':'ready';
             if(Number.isInteger(json.coverage?.steam))steamReport.backendPrices=json.coverage.steam;
@@ -1693,7 +1702,10 @@ async function syncMarket(env,ctx,r,backendOnly){
   const seed=mergeOffers(r,previous.offers,await cachedJSON(backupKey(r.code)));
   const steamReport={previous:previous.status?.recovery?.steam?.saved??
     Object.values(previous.offers||{}).filter(row=>row.steam).length};
-  const map=await refreshRegion(r,b,ctx,12000,env,seed,{backendOnly,steamReport});
+  const epicReport={previous:previous.status?.recovery?.epic?.saved??
+    Object.values(previous.offers||{}).filter(row=>row.epic).length};
+  const map=await refreshRegion(r,b,ctx,12000,env,seed,{backendOnly,steamReport,epicReport});
+  epicReport.backend??=steamReport.backend;
   const recovery=await recoverMarket(CATALOG,map,r,previous.status?.recovery,combine);
   const batch=backendOnly?[]:Array.from({length:4},(_,i)=>CATALOG[(start+i)%CATALOG.length]);
   const nextCursor=(start+batch.length)%CATALOG.length;
@@ -1744,6 +1756,8 @@ async function syncMarket(env,ctx,r,backendOnly){
     }
   }
   const saved=Object.values(offers).filter(row=>row.steam).length;
+  const epicSaved=Object.values(offers).filter(row=>row.epic).length;
+  Object.assign(recovery.epic,epicReport,{saved:epicSaved,change:epicSaved-epicReport.previous});
   Object.assign(recovery.steam,steamReport,{saved,change:saved-steamReport.previous});
   const status={time:new Date().toISOString(),country:r.code,build:BUILD_VERSION,
     recovery,checked:batch.map(g=>g.slug),pending,covered:Object.values(offers).filter(hasOffer).length};
@@ -2978,7 +2992,7 @@ function renderPageShell({
       var VERIFIED_SLUG_IDS = boot.verifiedSlugProductIds || {};
       var BLOCKED_ADDON_IDS = new Set(boot.blockedXboxAddonIds || []);
       var BLOCKED_RETAILERS = boot.blockedPhysicalRetailers || [];
-      var BUILD_VER = boot.buildVersion || 'r26.2';
+      var BUILD_VER = boot.buildVersion || 'r26.3';
       var BACKEND_URL = stripTrailingSlashes(window.__GP_BACKEND_URL__ || '');
       var HAS_LIVE_BACKEND = Boolean(BACKEND_URL && BACKEND_URL.indexOf('localhost') === -1 && BACKEND_URL.indexOf('127.0.0.1') === -1);
 
@@ -5051,7 +5065,14 @@ export default {
             requested:last.requested,matched:last.matched,directRestored:last.directRestored,
             error:last.error,retryAt:last.retryAt
           }:null;
-          return Response.json({...snapshot,total:CATALOG.length,newGames:stats,steamRefresh},statusHeaders);
+          const epic=saved?.status?.recovery?.epic;
+          const epicRefresh=epic?.backend?{
+            backend:epic.backend,backendPrices:epic.backendPrices,backupPrices:epic.backupPrices,
+            backupError:epic.backupError,retryAt:epic.retryAt,directError:epic.directError,
+            previous:epic.previous,saved:epic.saved,change:epic.change,
+            requested:epic.requested,matched:epic.matched,error:epic.error
+          }:null;
+          return Response.json({...snapshot,total:CATALOG.length,newGames:stats,steamRefresh,epicRefresh},statusHeaders);
         }
         return Response.json({...snapshot,
           changes:describeChanges(saved?.changes?.at(-1),GAMES_BY_SLUG),
